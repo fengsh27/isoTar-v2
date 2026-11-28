@@ -128,6 +128,23 @@ curl -s http://localhost:8080/api/v1/version
 
 ## Docker Build
 
+`app_v1/reference_mapping.db` (~122 MB) is stored with **Git LFS**, so build
+only from a checkout where LFS has fetched it. Without LFS the checkout holds a
+~130-byte pointer file instead, the image ships it, and every gene-name and
+TargetScan lookup silently finds nothing.
+
+```bash
+git lfs install                 # once per machine
+git lfs pull                    # fetch LFS files in an existing clone
+# Must print "SQLite format 3", not "version https://git-lfs...":
+head -c 15 app_v1/reference_mapping.db; echo
+```
+
+The per-species TargetScan datasets (`tools/TargetScan/Datasets/<genome>/3utr`)
+are not in git either. The build host must have them (built by
+`scripts/build_targetscan_species_datasets.sh`), or the image can run
+TargetScan for human only and fails it for `mmu`, `dme`, `dre` and `cel`.
+
 ```bash
 # Step 1 — base image (Ubuntu 16.04; Python 3.6 and 3.11 compiled from source,
 # build tools, miRmap 2). Must match the FROM tag in Dockerfile.
@@ -293,6 +310,18 @@ warning, so such a job ran the wild type alone (or the shift without its
 modifications) yet reported success. New jobs are rejected at submission
 instead, and a variant that still fails to build fails the job with the
 script's reason (`app_v1/variant_check.py`).
+
+A succeeded non-human job whose TargetScan ran on human data carries a
+`targetscan_wrong_species` warning (`{code, message}`): before the per-species
+TargetScan datasets (2026-08-30) every genome used the human dataset, so those
+jobs' TargetScan targets are human genes; the other tools are unaffected. It is
+detected from the job's own TargetScan output, which holds human transcript ids
+(`ENST...`) only in that case (`app_v1/targetscan_check.py`).
+
+Jobs submitted since the gene-mapping refresh also record
+`reference_mapping_version` (the `mapping_source.version` of
+`reference_mapping.db`, see [Reference mapping database](#reference-mapping-database)),
+so a job's gene labels can be traced to the mapping that produced them.
 
 ---
 
@@ -635,7 +664,7 @@ Removes all files and metadata for the job.
 | `ISOTAR_VERSION` | (build arg) | Version reported by `/api/v1/version`; falls back to the bundled `VERSION` file |
 | `ISOTAR_CORS_ORIGINS` | `*` | Comma-separated allowed origins for `/api/*` |
 | `ISOTAR_RESOURCES_DIR` | `/opt/resources` | Per-species miRNA metadata JSON files |
-| `ISOTAR_REFERENCE_MAPPING_DB` | `<app_v1>/reference_mapping.db` | Gene ID → symbol/name mapping database |
+| `ISOTAR_REFERENCE_MAPPING_DB` | `<app_v1>/reference_mapping.db` | RefSeq → gene symbol / name / Ensembl mapping and TargetScan's id map ([schema](#reference-mapping-database)) |
 | `ISOTAR_LNCRNA_REFERENCE_DB` | `<app_v1>/lncrna_reference.db` | lncRNA transcript/gene ID reference database |
 | `CELERY_BROKER_URL` | `amqp://` | RabbitMQ broker URL |
 | `CELERY_RESULT_BACKEND` | `rpc://` | Celery result backend |
@@ -659,6 +688,68 @@ Removes all files and metadata for the job.
 | `ISOTAR_VERIFICATION_TIMEOUT` | `3600` | Seconds allowed for the model review step |
 | `ISOTAR_VERIFICATION_PYTHON` | `python3.11` | Interpreter for `llm_review.py` (needs the `anthropic` and `pydantic` packages) |
 | `ISOTAR_LNCRNA_SYMBOLS_TSV` | `<app_v1>/lncrna_symbols.tsv` | lncRNA gene id -> HGNC symbol table |
+
+## Reference mapping database
+
+`app_v1/reference_mapping.db` (SQLite, Git LFS, `ISOTAR_REFERENCE_MAPPING_DB`)
+names prediction targets, resolves gene-symbol targets, and maps TargetScan's
+transcript ids back to RefSeq. Its tables:
+
+**`gene_mapping`** — one row per protein-coding RefSeq record (`NM_` and `XM_`)
+of each 3' UTR reference (605,403 rows).
+
+| Column | Meaning |
+|--------|---------|
+| `species` | Reference code: `hsa_hg38`, `hsa_hg19`, `mmu`, `rno`, `cfa`, `mml`, `ptr`, `mdo`, `dre`, `dme`, `cel` (a job's `genome`, with `hsa_` prefixed for human) |
+| `raw_id` | Unversioned RefSeq accession (`NM_000546`); `UNIQUE (species, raw_id)` |
+| `refseq_version` | The accession.version in the reference (`NM_000546.6`) |
+| `symbol` | NCBI's current gene symbol (the reference annotation's name when NCBI has no current gene) |
+| `genename` | NCBI's current gene description |
+| `ncbi_gene_id` | Current NCBI Gene ID (retired/merged ids followed) |
+| `ensembl_gene` | Ensembl / FlyBase / WormBase gene id(s), `\|`-joined when several |
+| `ensembl_transcript` | Ensembl transcript id(s), only for an exact transcript match |
+| `match_level` | How `ensembl_gene` was found: `transcript` (exact twin), `gene_id` (via NCBI Gene ID), `symbol`, or `none` |
+
+Indexes: `(species, raw_id)` (unique) and `(species, symbol COLLATE NOCASE)`,
+which serves the case-insensitive symbol lookups of target validation. Only
+`transcript` rows name a matching Ensembl transcript; the others are gene-level,
+so several RefSeq isoforms can share one `ensembl_gene`. Gene names are looked
+up with the job's species (`result_db._load_gene_info(gene_ids, genome)`), never
+across species.
+
+**`enst_refseq (build, enst, refseq)`** — TargetScan's transcript id to RefSeq
+map per assembly (`GRCh37`, `GRCh38`, `GRCm38`, `Release6`, `GRCz11`,
+`WBcel235`). No script builds it; `reference_mapping/clean_enst_refseq.py`
+removed 5,026 `Release6` (fly) rows that mapped FlyBase transcripts to mouse
+accessions, inherited from Ensembl's fly RefSeq cross-references.
+
+**`ensembl_mapping (ensembl_id, symbol)`** — human ENST to symbol; read only by
+the pre-`enst_refseq` fallback in `parse_result.py`.
+
+**`mapping_source (key, value)`** — provenance: `version` (the NCBI Gene release
+the mapping was built from), build time, per-file row counts, and the
+`enst_refseq` cleaning note. `version` is what jobs record as
+`reference_mapping_version`.
+
+### Updating it
+
+The inputs live in `reference_mapping/refseq_mapping/` — one
+`<code>_<assembly>_RefSeq_mapping.tsv.gz` per reference, their builder
+`build_refseq_mapping.py`, and `SOURCES.txt` (every NCBI, UCSC and Ensembl
+source with its release date). Then, in order:
+
+```bash
+python3 reference_mapping/refresh_gene_mapping.py --dry-run   # build and check a copy
+python3 reference_mapping/refresh_gene_mapping.py             # replace gene_mapping only
+python3 reference_mapping/clean_enst_refseq.py --gene2ensembl gene2ensembl.gz
+```
+
+Both scripts work on a copy, check it (other tables unchanged, row counts,
+`integrity_check`) and only then replace the database. **Do not run
+`reference_mapping/build_db.py`**: it starts from an empty database and would
+drop `enst_refseq`. Result databases store gene labels when they are built, so
+after an update rebuild them (bump `result_db.SCHEMA_VERSION`, then
+`python3.6 -m app_v1.result_indexes`), or existing jobs keep their old labels.
 
 ## Project Structure
 
@@ -686,7 +777,7 @@ isoTar-v2/
 │   │   ├── pipeline.py         # Celery-side driver, writes <job>/verification/
 │   │   └── llm_review.py       # python3.11: verdict per paper via the Anthropic SDK
 │   ├── lncrna_symbols.tsv      # lncRNA gene id -> symbol (reference_mapping/build_lncrna_symbols.py)
-│   ├── reference_mapping.db    # Gene ID → label/name mapping
+│   ├── reference_mapping.db    # RefSeq → gene / Ensembl, TargetScan id map (Git LFS)
 │   └── lncrna_reference.db     # lncRNA transcript/gene ID reference
 ├── v2/                         # Prediction engine scripts (run as subprocesses)
 │   ├── mirna_processing.py     # miRNA FASTA generation (python2.7)
@@ -700,6 +791,9 @@ isoTar-v2/
 ├── v2/opt/reference_files/     # 3' UTR FASTA files per species
 ├── v2/opt/resources/           # Per-species miRNA metadata JSON
 ├── reference_mapping/          # Sources and builders for the reference DBs
+│   ├── refseq_mapping/         # gene_mapping inputs (*.tsv.gz), builder, SOURCES.txt
+│   ├── refresh_gene_mapping.py # Replace gene_mapping in reference_mapping.db
+│   └── clean_enst_refseq.py    # Drop enst_refseq rows pointing at another organism
 ├── scripts/                    # release.sh, reference builders, helpers
 ├── Dockerfile                  # Production image (builds on base)
 ├── isotar-base.Dockerfile      # Base image (Ubuntu 16.04 + Python 3.6 / 3.11)
@@ -725,18 +819,27 @@ python3 -m unittest $(ls v2/tests/test_*.py | sed 's|/|.|g; s|\.py$||')   # all
 Modules that import `app_v1` need Flask and Celery installed; without them they
 error out at import. Everything else runs against the standard library alone.
 
-### Git pre-commit hook (one-time per clone)
+### Git hooks and Git LFS (one-time per clone)
 
-This repo ships a pre-commit hook that blocks commits introducing non-ASCII
-bytes into `v2/*.py` without a PEP 263 encoding declaration (Python 2.7
-otherwise fails with `SyntaxError: Non-ASCII character ...`). Enable it once
-after cloning:
+Install [Git LFS](https://git-lfs.com) first (`apt-get install git-lfs`, then
+`git lfs install`): `app_v1/reference_mapping.db` is an LFS file (see
+`.gitattributes`). Then enable the repo's hooks:
 
 ```bash
 git config core.hooksPath .githooks
+git lfs pull                     # if the clone predates the LFS install
 ```
 
-The hook only runs when `v2/*.py` files are staged, so it's silent on
-unrelated commits. Bypass in emergencies with `git commit --no-verify`.
+`.githooks/` holds:
+
+- `pre-commit` — blocks commits introducing non-ASCII bytes into `v2/*.py`
+  without a PEP 263 encoding declaration (Python 2.7 otherwise fails with
+  `SyntaxError: Non-ASCII character ...`). It only runs when `v2/*.py` files are
+  staged. Bypass in emergencies with `git commit --no-verify`.
+- `pre-push`, `post-checkout`, `post-commit`, `post-merge` — Git LFS's standard
+  hooks (from `git lfs update --manual`). Because `core.hooksPath` points here,
+  `git lfs install` cannot put them in `.git/hooks` itself; without `pre-push` a
+  push uploads the LFS pointer but not the database. They stop with a message if
+  `git-lfs` is not installed.
 
 

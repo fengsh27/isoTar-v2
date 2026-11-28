@@ -110,7 +110,7 @@ class _StubbedParsers(unittest.TestCase):
         }
         result_db.process_sequence = _fake_process_sequence
         result_db.build_enst_to_refseq_map = lambda *a, **k: {}
-        result_db._load_gene_info = lambda ids: dict((g, LABELS[g]) for g in ids if g in LABELS)
+        result_db._load_gene_info = lambda ids, genome=None: dict((g, LABELS[g]) for g in ids if g in LABELS)
 
     def tearDown(self):
         for name, fn in self._orig.items():

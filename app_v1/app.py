@@ -20,6 +20,7 @@ from app_v1.logger import get_logger
 from app_v1.version import get_version
 from app_v1.result_db import (
     COMPARE_STATUSES, compare_genes, ensure_db, gene_labels, list_sequences, query_genes,
+    reference_mapping_version,
 )
 from app_v1.lncrna_results import ensure_lncrna_db
 from app_v1.result_indexes import build_result_indexes
@@ -44,6 +45,7 @@ from app_v1.lncrna_reference import (
 )
 from app_v1 import enrichment_status as enrichment_state
 from app_v1.variant_check import requested_variants, variant_warnings
+from app_v1.targetscan_check import targetscan_warnings
 from app_v1.verification import pipeline as verification
 from app_v1.verification.pubmed import TISSUE as VERIFICATION_TISSUES, resolve_tissue
 
@@ -1066,6 +1068,8 @@ def _submit_network_job(data, tools):
         "mirna_variants": mirna_variants,
         "restrict_to_pairs": restrict,
         "pool_target_files": (pool_target_files or {}).get("paths"),
+        # Which gene_mapping release labels this job's targets (provenance).
+        "reference_mapping_version": reference_mapping_version(),
     }
     _write_meta(job_id, meta)
     task = run_job.delay(job_id)
@@ -1275,6 +1279,9 @@ def submit_job():
         "pre_id": pre_id,
         "targets": targets,
         "target_file": target_file,
+        # Which gene_mapping release labels this job's targets and resolved
+        # its gene-symbol targets (provenance).
+        "reference_mapping_version": reference_mapping_version(),
     }
     _write_meta(job_id, meta)
     task = run_job.delay(job_id)
@@ -1295,6 +1302,7 @@ def job_status(job_id):
         meta["progress"] = progress
     if meta.get("status") == "succeeded":
         warnings = _job_variant_warnings(job_id, meta)
+        warnings += targetscan_warnings(meta, meta.get("result_path"))
         if warnings:
             meta["warnings"] = warnings
     resp = jsonify(meta)
