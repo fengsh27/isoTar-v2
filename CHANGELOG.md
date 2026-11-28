@@ -6,6 +6,13 @@ to a `frankfeng78/isotar-v2` Docker image tag and a `vX.Y.Z` git tag.
 
 New releases are cut with `scripts/release.sh <major|minor|patch>`.
 
+## 0.3.37 - 2026-11-28
+
+- feat(targets): resolve gene targets given as Ensembl ids
+- feat(mapping): add ensembl_lookup for resolving Ensembl ids to RefSeq
+- feat(mapping): refresh gene_mapping from NCBI/UCSC/Ensembl; fix fly TargetScan ids
+- build: track reference_mapping.db with Git LFS
+
 ## 0.3.36 - 2026-11-22
 
 - docs: add self-hosting guide and canonical docker-compose.yml
