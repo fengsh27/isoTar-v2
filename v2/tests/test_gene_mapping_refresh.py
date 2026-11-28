@@ -55,6 +55,11 @@ class RefreshScriptTest(unittest.TestCase):
             ("XM_011523863.3", "BRCA1", "BRCA1 DNA repair associated", "672", "ENSG00000012048", "", "gene_id")])
         write_gz(os.path.join(self.maps, "cfa_canFam3_RefSeq_mapping.tsv.gz"), [
             ("XM_005624312.2", "BRCA1", "BRCA1 DNA repair associated", "403437", "ENSCAFG00000014600", "", "gene_id")])
+        # Worm: a WormBase transcript NAME with dots (not a version) and a
+        # record linked to two genes.
+        write_gz(os.path.join(self.maps, "cel_ce11_RefSeq_mapping.tsv.gz"), [
+            ("NM_001381281.1", "2L52.1", "", "3565794", "WBGene00007063", "2L52.1a.1", "transcript"),
+            ("NM_059121.4", "ain-2", "", "172076", "WBGene00000001|WBGene00000002", "", "gene_id")])
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -73,6 +78,8 @@ class RefreshScriptTest(unittest.TestCase):
         rows = c.execute("SELECT species, raw_id, refseq_version, symbol, genename, match_level "
                          "FROM gene_mapping ORDER BY species, raw_id").fetchall()
         self.assertEqual(rows, [
+            ("cel", "NM_001381281", "NM_001381281.1", "2L52.1", None, "transcript"),
+            ("cel", "NM_059121", "NM_059121.4", "ain-2", None, "gene_id"),
             ("cfa", "XM_005624312", "XM_005624312.2", "BRCA1", "BRCA1 DNA repair associated", "gene_id"),
             ("hsa_hg38", "NM_000546", "NM_000546.6", "TP53", "tumor protein p53", "transcript"),
             ("hsa_hg38", "XM_011523863", "XM_011523863.3", "BRCA1", "BRCA1 DNA repair associated", "gene_id")])
@@ -81,6 +88,42 @@ class RefreshScriptTest(unittest.TestCase):
         plan = c.execute("EXPLAIN QUERY PLAN SELECT raw_id FROM gene_mapping WHERE species='hsa_hg38' "
                          "AND symbol COLLATE NOCASE IN ('tp53')").fetchall()[-1][-1]
         self.assertIn("idx_gene_mapping_symbol", plan)
+
+    def test_ensembl_lookup(self):
+        self.assertEqual(self.refresh().returncode, 0)
+        c = sqlite3.connect(self.db)
+        rows = c.execute("SELECT species, ensembl_id, kind, raw_id FROM ensembl_lookup "
+                         "ORDER BY species, ensembl_id, raw_id").fetchall()
+        self.assertEqual(rows, [
+            ("cel", "2L52.1a.1", "transcript", "NM_001381281"),     # worm name kept whole
+            ("cel", "WBGene00000001", "gene", "NM_059121"),         # '|'-joined genes split
+            ("cel", "WBGene00000002", "gene", "NM_059121"),
+            ("cel", "WBGene00007063", "gene", "NM_001381281"),
+            ("cfa", "ENSCAFG00000014600", "gene", "XM_005624312"),
+            ("hsa_hg38", "ENSG00000012048", "gene", "XM_011523863"),
+            ("hsa_hg38", "ENSG00000141510", "gene", "NM_000546"),
+            ("hsa_hg38", "ENST00000269305", "transcript", "NM_000546")])  # version stripped
+        plan = c.execute("EXPLAIN QUERY PLAN SELECT raw_id FROM ensembl_lookup WHERE species='cel' "
+                         "AND ensembl_id IN ('WBGene00000001')").fetchall()[-1][-1]
+        self.assertIn("PRIMARY KEY", plan)
+        self.assertEqual(c.execute("SELECT value FROM mapping_source WHERE key='schema'").fetchone()[0], "2")
+
+    def test_keeps_other_mapping_source_keys_and_reruns_cleanly(self):
+        c = sqlite3.connect(self.db)
+        c.executescript("""
+            CREATE TABLE mapping_source (key TEXT PRIMARY KEY, value TEXT);
+            INSERT INTO mapping_source VALUES ('enst_refseq_cleaned', 'removed 5026 rows'), ('version', 'old');
+        """)
+        c.commit()
+        c.close()
+        for _ in range(2):                      # a second run must not fail or duplicate
+            proc = self.refresh()
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        c = sqlite3.connect(self.db)
+        src = dict(c.execute("SELECT key, value FROM mapping_source"))
+        self.assertEqual(src["enst_refseq_cleaned"], "removed 5026 rows")
+        self.assertEqual(src["version"], "2026-11-26")
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM ensembl_lookup").fetchone()[0], 8)
 
     def test_dry_run_keeps_the_original(self):
         proc = self.refresh("--dry-run")

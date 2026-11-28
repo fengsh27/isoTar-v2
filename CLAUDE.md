@@ -96,6 +96,11 @@
   species (`_load_gene_info(gene_ids, genome)`): the old species-blind lookup
   gave fly/zebrafish TargetScan hits human or mouse names and hid the bugs
   above. Symbol lookups rely on the `(species, symbol COLLATE NOCASE)` index.
+  `ensembl_lookup (species, ensembl_id, kind, raw_id)` (WITHOUT ROWID, rebuilt
+  with gene_mapping) resolves Ensembl ids: a gene id (ENSG/FBgn/WBGene) lists
+  every RefSeq isoform of the gene, a transcript id (stored unversioned;
+  WormBase names like `2L52.1a.1` kept whole) only its exact RefSeq twin.
+  Check `mapping_source.schema >= 2` before querying it.
   `mapping_source` holds provenance; its `version` is recorded in each job's
   `job.json` as `reference_mapping_version`.
 - To update it: `reference_mapping/refresh_gene_mapping.py` (replaces only

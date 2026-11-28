@@ -128,7 +128,7 @@ curl -s http://localhost:8080/api/v1/version
 
 ## Docker Build
 
-`app_v1/reference_mapping.db` (~122 MB) is stored with **Git LFS**, so build
+`app_v1/reference_mapping.db` (~160 MB) is stored with **Git LFS**, so build
 only from a checkout where LFS has fetched it. Without LFS the checkout holds a
 ~130-byte pointer file instead, the image ships it, and every gene-name and
 TargetScan lookup silently finds nothing.
@@ -723,13 +723,33 @@ map per assembly (`GRCh37`, `GRCh38`, `GRCm38`, `Release6`, `GRCz11`,
 removed 5,026 `Release6` (fly) rows that mapped FlyBase transcripts to mouse
 accessions, inherited from Ensembl's fly RefSeq cross-references.
 
+**`ensembl_lookup (species, ensembl_id, kind, raw_id)`** — Ensembl id to
+RefSeq, derived from `gene_mapping` by `refresh_gene_mapping.py` (~840,000
+rows), so an Ensembl id typed as a target resolves through an index.
+
+| Column | Meaning |
+|--------|---------|
+| `species` | As in `gene_mapping` |
+| `ensembl_id` | An Ensembl / FlyBase / WormBase **gene** id (`ENSG00000141510`, `FBgn0004034`, `WBGene00000001`), or a **transcript** id stored without its version (`ENST00000269305`, `FBtr0070071`); WormBase transcript names (`2L52.1a.1`) are names, kept whole |
+| `kind` | `gene` or `transcript` |
+| `raw_id` | The `gene_mapping.raw_id` it resolves to |
+
+`PRIMARY KEY (species, ensembl_id, raw_id)`, `WITHOUT ROWID`: the key is the
+table, so `(species, ensembl_id)` lookups need no second index (+37 MB instead
+of +74 MB). `gene_mapping`'s `|`-joined `ensembl_gene` lists are split, one row
+per gene. A gene id lists every RefSeq isoform of the gene (`ENSG00000141510`,
+TP53: 25 in hg38); a transcript id lists only its exact RefSeq twin
+(`ENST00000269305` -> `NM_000546`). Transcripts without a twin are absent.
+
 **`ensembl_mapping (ensembl_id, symbol)`** — human ENST to symbol; read only by
 the pre-`enst_refseq` fallback in `parse_result.py`.
 
 **`mapping_source (key, value)`** — provenance: `version` (the NCBI Gene release
-the mapping was built from), build time, per-file row counts, and the
-`enst_refseq` cleaning note. `version` is what jobs record as
-`reference_mapping_version`.
+the mapping was built from), `schema` (`2` = `gene_mapping` + `ensembl_lookup`;
+check it before querying `ensembl_lookup`), build time, per-file row counts, and
+the `enst_refseq` cleaning note. `version` is what jobs record as
+`reference_mapping_version`. `refresh_gene_mapping.py` replaces only its own
+keys, so the cleaning note survives a refresh.
 
 ### Updating it
 
