@@ -6,6 +6,10 @@ to a `frankfeng78/isotar-v2` Docker image tag and a `vX.Y.Z` git tag.
 
 New releases are cut with `scripts/release.sh <major|minor|patch>`.
 
+## 0.3.38 - 2026-11-28
+
+- feat(results): carry Ensembl ids and lncRNA gene labels in result rows
+
 ## 0.3.37 - 2026-11-28
 
 - feat(targets): resolve gene targets given as Ensembl ids
