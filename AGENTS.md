@@ -30,6 +30,17 @@
   - `docker build -t frankfeng78/isotar-v2:"$(cat VERSION)" --build-arg VERSION="$(cat VERSION)" -f Dockerfile .`
 - Releases are cut with `scripts/release.sh <major|minor|patch|X.Y.Z>`; it
   refuses to run with uncommitted *tracked* changes (untracked files are fine).
+- `app_v1/reference_mapping.db` is a Git LFS file (`.gitattributes`). Build only
+  from a checkout where `git lfs pull` fetched it: `head -c 15` must print
+  `SQLite format 3`, not an LFS pointer — a pointer gets baked into the image
+  and every gene-name / TargetScan lookup silently finds nothing.
+- `core.hooksPath` is `.githooks`, so Git LFS's hooks (`pre-push`,
+  `post-checkout`, `post-commit`, `post-merge`) live there next to
+  `pre-commit`; without `pre-push` a push sends the pointer but not the DB.
+- The build host must hold the per-species TargetScan datasets
+  (`tools/TargetScan/Datasets/<genome>/3utr`, gitignored, from
+  `scripts/build_targetscan_species_datasets.sh`). Image 0.3.36 was built
+  without them, so TargetScan fails for `mmu`/`dme`/`dre`/`cel`.
 
 ## Paths & Data
 - 3' UTR datasets: `/opt/reference_files/<code>_<assembly>_3UTRs.fasta`
@@ -70,6 +81,29 @@
   version, so worm maps at gene level (1.24 RefSeq per hit), as zebrafish's
   ENSDARG gene ids do. TargetScanWorm 6.2 still serves its 5.2 data (worm did
   not change after 5.2), hence the `worm_52` download path.
+  No script builds `enst_refseq`. Ensembl's fly RefSeq cross-references link
+  some FlyBase transcripts to MOUSE accessions (FBtr0070161 -> NM_153406, mouse
+  Specc1l), so `Release6` reported mouse genes as fly TargetScan targets;
+  `reference_mapping/clean_enst_refseq.py` removed those 5,026 rows (organism
+  decided by NCBI gene2ensembl and `gene_mapping`, never by Ensembl).
+- `gene_mapping` in `app_v1/reference_mapping.db`: one row per protein-coding
+  RefSeq record (NM_ and XM_) of each 3' UTR reference, `UNIQUE (species,
+  raw_id)`; columns `species` (`hsa_hg38`, `hsa_hg19`, `mmu`, ... = the job's
+  genome, `hsa_`-prefixed for human), `raw_id` (unversioned), `refseq_version`,
+  `symbol`, `genename`, `ncbi_gene_id`, `ensembl_gene`, `ensembl_transcript`,
+  `match_level` (`transcript` | `gene_id` | `symbol` | `none`; only
+  `transcript` names a matching Ensembl transcript). Look names up WITH the
+  species (`_load_gene_info(gene_ids, genome)`): the old species-blind lookup
+  gave fly/zebrafish TargetScan hits human or mouse names and hid the bugs
+  above. Symbol lookups rely on the `(species, symbol COLLATE NOCASE)` index.
+  `mapping_source` holds provenance; its `version` is recorded in each job's
+  `job.json` as `reference_mapping_version`.
+- To update it: `reference_mapping/refresh_gene_mapping.py` (replaces only
+  `gene_mapping`, from `reference_mapping/refseq_mapping/*.tsv.gz`; sources in
+  `refseq_mapping/SOURCES.txt`), then `clean_enst_refseq.py`. Never
+  `build_db.py`: it recreates the DB from scratch and drops `enst_refseq`.
+  Result DBs cache gene labels, so rebuild them afterwards (bump
+  `result_db.SCHEMA_VERSION`, run `python3.6 -m app_v1.result_indexes`).
 - Jobs live under `ISOTAR_JOB_DIR` (`/opt/out/jobs`), one directory per job.
 
 ## Job Execution

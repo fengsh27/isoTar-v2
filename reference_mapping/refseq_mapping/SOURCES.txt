@@ -1,0 +1,57 @@
+RefSeq -> gene / Ensembl mapping for isoTar's 3' UTR references
+Built 2026-11-27 with build_refseq_mapping.py (this folder).
+
+One file per reference: <code>_<UCSC assembly>_RefSeq_mapping.tsv
+Rows: every protein-coding RefSeq record (NM_/XM_) in the reference FASTA.
+Columns: refseq_id, gene_symbol, gene_description, ncbi_gene_id,
+         ensembl_gene, ensembl_transcript, match_level
+match_level: transcript (exact Ensembl transcript twin) | gene_id (via NCBI Gene ID)
+             | symbol (via gene name) | none
+Only "transcript" rows name a matching Ensembl transcript; the others are gene-level.
+Non-coding RefSeq records (NR_/XR_) are excluded on purpose.
+
+Sources
+-------
+NCBI Gene FTP, release of 2026-11-26 (downloaded 2026-11-27):
+  https://ftp.ncbi.nlm.nih.gov/gene/DATA/gene2ensembl.gz
+  https://ftp.ncbi.nlm.nih.gov/gene/DATA/gene_history.gz
+  https://ftp.ncbi.nlm.nih.gov/gene/DATA/GENE_INFO/Mammalia/{Homo_sapiens,Mus_musculus,
+      Rattus_norvegicus,Canis_familiaris,Pan_troglodytes}.gene_info.gz
+  https://ftp.ncbi.nlm.nih.gov/gene/DATA/GENE_INFO/Mammalia/All_Mammalia.gene_info.gz
+      (macaque 9544 and opossum 13616 have no per-species file; filtered from this)
+  https://ftp.ncbi.nlm.nih.gov/gene/DATA/GENE_INFO/Non-mammalian_vertebrates/Danio_rerio.gene_info.gz
+  https://ftp.ncbi.nlm.nih.gov/gene/DATA/GENE_INFO/Invertebrates/{Drosophila_melanogaster,
+      Caenorhabditis_elegans}.gene_info.gz
+
+UCSC Genome Browser annotation of the exact assemblies the references were built from:
+  https://hgdownload.soe.ucsc.edu/goldenPath/<db>/database/ncbiRefSeqLink.txt.gz
+      for hg38, hg19, mm10, canFam3, rheMac8, panTro5, danRer11, dm6, ce11
+  UCSC GenArk hubs (rat and opossum references came from these):
+  https://hgdownload.soe.ucsc.edu/hubs/GCF/000/001/895/GCF_000001895.5/genes/GCF_000001895.5_Rnor_6.0.ncbiRefSeq.gtf.gz
+  https://hgdownload.soe.ucsc.edu/hubs/GCF/000/002/295/GCF_000002295.2/genes/GCF_000002295.2_MonDom5.ncbiRefSeq.gtf.gz
+      (gene names only, no Gene IDs: rat/opossum rely more on the "symbol" level)
+
+Transcript-level maps (the "transcript" match level), in ~/temp:
+  human_NM_to_Ensembl.tsv                = NCBI gene2ensembl, human NM rows (verified identical)
+  <species>_RefSeq_to_Ensembl.tsv        = NCBI gene2ensembl NM_/XM_ rows for mouse, rat, dog,
+                                           macaque, chimpanzee, opossum, zebrafish
+  fly/worm_RefSeq_to_Ensembl.tsv         = Ensembl release 116 BioMart (refseq_mrna xref),
+                                           https://jun2026.archive.ensembl.org/biomart/martservice
+                                           (NCBI lacks RNA-level fly rows and all worm rows)
+
+Coverage (share of records with an Ensembl gene id)
+  hsa_hg38 99.8%  hsa_hg19 99.9%  mmu_mm10 99.1%  rno_rn6 92.2%  cfa_canFam3 88.2%
+  mml_rheMac8 92.2%  ptr_panTro5 92.9%  mdo_monDom5 81.2%  dre_danRer11 88.0%
+  dme_dm6 100.0%  cel_ce11 100.0%
+Gene symbols: 100% of records in every file. LOC<id> placeholders (genes NCBI never named):
+  mdo 17.0%, dre 8.5%, cfa 6.7%, ptr 5.7%, mml 5.6%, rno 2.4%, others <0.2%.
+
+Known limits
+  - Ensembl ids are from the current releases; the references use older assemblies
+    (e.g. CanFam3.1), so gene models behind an Ensembl id may differ from the predicted sequence.
+  - Records of genes NCBI has since withdrawn keep only their RefSeq id (match_level none).
+  - Opossum: only ~half of NCBI's current opossum genes have any Ensembl equivalent.
+
+Rebuild
+  python3 build_refseq_mapping.py --inputs <download dir with ncbi_dl/ ucsc_dl/ ensembl_dl/> \
+      --maps ~/temp --refs isoTar-v2/v2/opt/reference_files --out ~/temp/refseq_mapping

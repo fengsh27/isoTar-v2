@@ -155,7 +155,7 @@ def _build_network_db(output_dir, db_path):
     gene_ids = set()
     for targets in gene_edges.values():
         gene_ids.update(targets.keys())
-    gene_info = _load_gene_info(gene_ids)
+    gene_info = _load_gene_info(gene_ids, genome)
 
     tmp_fd, tmp_path = tempfile.mkstemp(dir=output_dir, suffix=".db.tmp")
     os.close(tmp_fd)

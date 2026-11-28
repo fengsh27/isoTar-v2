@@ -18,6 +18,7 @@ from app_v1.parse_result import (
     load_targets_file,
 )
 from app_v1.sequence_ids import sequence_record
+from app_v1.target_resolver import genome_to_species
 
 DB_FILENAME = "result.db"
 PREDICTIONS_CSV = "predictions.csv"
@@ -44,26 +45,50 @@ COMPARE_STATUSES = ("changed", "lost", "gained", "shared")
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _load_gene_info(gene_ids):
+def reference_mapping_version():
+    """The gene_mapping release in reference_mapping.db (mapping_source.version,
+    written by reference_mapping/refresh_gene_mapping.py), or None for a
+    database built before that table existed. Recorded in each job so its gene
+    labels can be traced to the mapping that produced them."""
+    if not os.path.exists(REFERENCE_MAPPING_DB):
+        return None
+    conn = sqlite3.connect(REFERENCE_MAPPING_DB)
+    try:
+        row = conn.execute("SELECT value FROM mapping_source WHERE key = 'version'").fetchone()
+        return row[0] if row else None
+    except sqlite3.OperationalError:     # no mapping_source table
+        return None
+    finally:
+        conn.close()
+
+
+def _load_gene_info(gene_ids, genome=None):
     """Look up gene_label and gene_name for a collection of gene IDs.
 
-    Returns a dict: gene_id -> (gene_label, gene_name).
-    Missing entries map to (None, None).
+    Returns a dict: gene_id -> (gene_label, gene_name); ids with no row are
+    absent. With `genome` the lookup is limited to that reference's rows
+    (gene_mapping holds one row per (species, raw_id)), so a label can never
+    come from another build or species; without it, any row for the id is used.
     """
     info = {}
-    if not os.path.exists(REFERENCE_MAPPING_DB):
+    gene_ids = list(gene_ids)
+    if not gene_ids or not os.path.exists(REFERENCE_MAPPING_DB):
         return info
+    species = genome_to_species(genome) if genome else None
     conn = sqlite3.connect(REFERENCE_MAPPING_DB)
     try:
         c = conn.cursor()
-        for gene_id in gene_ids:
-            c.execute(
-                "SELECT symbol, genename FROM gene_mapping WHERE raw_id = ? LIMIT 1",
-                (gene_id,),
-            )
-            row = c.fetchone()
-            if row:
-                info[gene_id] = (row[0], row[1])
+        for i in range(0, len(gene_ids), 900):   # stay under SQLite's variable limit
+            chunk = gene_ids[i:i + 900]
+            qmarks = ",".join(["?"] * len(chunk))
+            if species:
+                c.execute("SELECT raw_id, symbol, genename FROM gene_mapping "
+                          "WHERE species = ? AND raw_id IN ({})".format(qmarks), [species] + chunk)
+            else:
+                c.execute("SELECT raw_id, symbol, genename FROM gene_mapping "
+                          "WHERE raw_id IN ({})".format(qmarks), chunk)
+            for raw_id, symbol, genename in c.fetchall():
+                info.setdefault(raw_id, (symbol, genename))
     finally:
         conn.close()
     return info
@@ -266,7 +291,7 @@ def _build_db(output_dir, db_path):
     for targets_of in edges.values():
         gene_ids.update(targets_of.keys())
     # Look up gene labels and names from reference_mapping.db
-    gene_info = _load_gene_info(list(gene_ids))
+    gene_info = _load_gene_info(gene_ids, genome)
 
     write_db(output_dir, db_path, sequence_rows, edges, gene_info,
              csv_name=PREDICTIONS_CSV)

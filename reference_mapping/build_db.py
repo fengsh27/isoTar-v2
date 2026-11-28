@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Build reference_mapping.db from all *_hgnc.tsv files in this directory."""
+"""Build reference_mapping.db from all *_hgnc.tsv files in this directory.
+
+SUPERSEDED: gene_mapping is now refreshed by refresh_gene_mapping.py from
+refseq_mapping/. Do not run this to update app_v1/reference_mapping.db: it
+starts from an empty database with only gene_mapping and ensembl_mapping, so
+the result would lack enst_refseq (TargetScan's ENST -> RefSeq map) and the
+NM_/XM_ coverage, Gene IDs and Ensembl ids of the refreshed table.
+"""
 
 import os
 import sqlite3
