@@ -107,6 +107,20 @@ references (`*_lncRNAs.fasta`, needed by the `mir-lncrna` and `mir-network`
 workflows) are **not** committed — build them from the Ensembl ncrna dumps with
 `scripts/build_lncrna_references.sh`.
 
+`app_v1/lncrna_reference.db` *is* committed and is built from those FASTAs by
+`python3 reference_mapping/build_lncrna_db.py`. It holds two tables:
+
+| Table | Columns | Used for |
+|---|---|---|
+| `lncrna_reference` | `species, transcript_id, gene` (unversioned ids) | validating lncRNA targets and pair lncRNAs; transcript → gene |
+| `lncrna_gene` | `species, gene, symbol, description` (PK `species, gene`) | labelling miR-LncRNA results (`lncrna_reference.lncrna_gene_info`) |
+
+`lncrna_gene` comes from the headers' `gene_symbol:` / `description:` fields
+(the `[Source:…]` tag dropped). The GRCh37 dump has neither, so `hsa_hg19`
+genes take hg38's (Ensembl gene ids are stable across assemblies), then
+`app_v1/lncrna_symbols.tsv`'s. Symbols are sparse outside human, mouse, rat,
+fly and worm: 7,050 of 36,439 hg38 genes, 9,620 mouse, none for opossum.
+
 ## Versioning
 
 The current version lives in the [`VERSION`](VERSION) file (Semantic Versioning)
@@ -364,10 +378,21 @@ indexes](#warming-up-result-indexes) for refreshing existing jobs in bulk.
 | `ascendOrDescend` | `desc` | `asc` or `desc` |
 | `offset` | `0` | Pagination offset |
 | `number` | `20` | Page size (max 1000) |
-| `keyword` | — | Case-insensitive substring matched against gene label, gene name, **or** tool name |
+| `keyword` | — | Case-insensitive substring matched against gene label, gene name, target id, Ensembl gene / transcript id, **or** tool name |
 | `pool` | — | `gene` or `lncrna`. **Required** for `mir-network` jobs, rejected for any other workflow |
 | `sequence` | WT records | Id of a miRNA record to show (repeatable; several give their union, a tool counted once per gene). Ids come from the response's `sequences` list |
 | `view` | `genes` | `compare` classifies every target of one WT/variant pair instead (see below) |
+
+Each row is one target: `gene_id` is the id the tools scored (a RefSeq
+accession for the gene pool, an Ensembl / FlyBase / WormBase transcript for the
+lncRNA pool). `ensembl_gene` / `ensembl_transcript` (result schema 3) are its
+Ensembl ids: for a RefSeq target, `gene_mapping`'s (the transcript only when it
+is the exact equivalent; `'|'`-joined in the rare case of several; `null` when
+none); for an lncRNA, the transcript itself and its gene from
+`lncrna_reference.db`. An lncRNA's `gene_label` / `gene_name` are the Ensembl
+symbol and description, `null` for the many without one; `sortBy=gene_label`
+falls back to `gene_id` for those. The website shows label and Ensembl ids
+and leaves the RefSeq id to the CSV.
 
 Response (`view=genes`):
 ```json
@@ -385,9 +410,11 @@ Response (`view=genes`):
   "total": 42,
   "genes": [
     {
-      "gene_id": "NM_001234",
+      "gene_id": "NM_000546",
       "gene_label": "TP53",
       "gene_name": "tumor protein p53",
+      "ensembl_gene": "ENSG00000141510",
+      "ensembl_transcript": "ENST00000269305.9",
       "tool_count": 4,
       "tools": ["DMISO", "PITA", "RNAhybrid", "Targetscan"]
     }
@@ -424,7 +451,8 @@ it was gained or lost on) and the page of rows:
   "totals": { "changed": 120, "lost": 310, "gained": 640, "shared": 760 },
   "tools": { "miRanda": { "gained": 400, "lost": 150 }, "PITA": { "gained": 90, "lost": 210 } },
   "genes": [
-    { "gene_id": "NM_021038", "gene_label": "MBNL1", "gene_name": "...", "status": "changed",
+    { "gene_id": "NM_021038", "gene_label": "MBNL1", "gene_name": "...",
+      "ensembl_gene": "ENSG00000152601", "ensembl_transcript": null, "status": "changed",
       "wt_tools": ["PITA", "RNAhybrid", "miRanda"], "variant_tools": ["RNAhybrid"],
       "gained": [], "lost": ["PITA", "miRanda"], "delta": 2 }
   ],
@@ -641,8 +669,9 @@ GET /api/v1/jobs/<job_id>/result/download
 
 Returns a ZIP archive of all raw prediction output files, the parsed
 `result.db` / `lncrna_result.db` and the flat `predictions.csv` /
-`lncrna_predictions.csv` (one line per record, target and tool) once `/result`
-has built them, the run inputs
+`lncrna_predictions.csv` (one line per record, target and tool: `sequence,
+mirna, variant, gene_id, gene_label, gene_name, ensembl_gene,
+ensembl_transcript, tool`) once `/result` has built them, the run inputs
 (`job.json`, `mirna.fa`, `targets.txt`), and — if enrichment analysis has been
 run for the job — its outputs under `enrichment/` (`gene_list.csv`, one
 `*.enrichr.reports.txt` per database, and `enrichment_dotplot.png`), and — if a

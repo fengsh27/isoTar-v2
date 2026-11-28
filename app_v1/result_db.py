@@ -30,9 +30,11 @@ PREDICTIONS_CSV = "predictions.csv"
 #      user_version written)
 #   2: sequences + gene_tools(sequence, gene_id, tool) -- one row per record
 #      that was actually run, so WT and variants can be told apart
-SCHEMA_VERSION = 2
+#   3: gene_info.ensembl_gene / ensembl_transcript, so the UI can show Ensembl
+#      ids (and, for lncRNA, the gene symbol) instead of the raw target id
+SCHEMA_VERSION = 3
 
-# Path to the reference mapping database (gene_id -> gene_label/gene_name)
+# Path to the reference mapping database (gene_id -> gene_label/gene_name/Ensembl)
 REFERENCE_MAPPING_DB = os.environ.get(
     "ISOTAR_REFERENCE_MAPPING_DB",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "reference_mapping.db"),
@@ -62,10 +64,22 @@ def reference_mapping_version():
         conn.close()
 
 
-def _load_gene_info(gene_ids, genome=None):
-    """Look up gene_label and gene_name for a collection of gene IDs.
+_NO_INFO = (None, None, None, None)
 
-    Returns a dict: gene_id -> (gene_label, gene_name); ids with no row are
+
+def info_of(gene_info, gene_id):
+    """(gene_label, gene_name, ensembl_gene, ensembl_transcript) for gene_id;
+    shorter tuples (label, name) are padded with None."""
+    t = tuple(gene_info.get(gene_id) or ())
+    return (t + _NO_INFO)[:4]
+
+
+def _load_gene_info(gene_ids, genome=None):
+    """Look up the gene label, name and Ensembl ids for a collection of gene IDs.
+
+    Returns a dict: gene_id -> (gene_label, gene_name, ensembl_gene,
+    ensembl_transcript); the Ensembl ids are gene_mapping's, '|'-joined where a
+    record maps to several, and None when it maps to none. Ids with no row are
     absent. With `genome` the lookup is limited to that reference's rows
     (gene_mapping holds one row per (species, raw_id)), so a label can never
     come from another build or species; without it, any row for the id is used.
@@ -81,14 +95,23 @@ def _load_gene_info(gene_ids, genome=None):
         for i in range(0, len(gene_ids), 900):   # stay under SQLite's variable limit
             chunk = gene_ids[i:i + 900]
             qmarks = ",".join(["?"] * len(chunk))
-            if species:
-                c.execute("SELECT raw_id, symbol, genename FROM gene_mapping "
-                          "WHERE species = ? AND raw_id IN ({})".format(qmarks), [species] + chunk)
-            else:
-                c.execute("SELECT raw_id, symbol, genename FROM gene_mapping "
-                          "WHERE raw_id IN ({})".format(qmarks), chunk)
-            for raw_id, symbol, genename in c.fetchall():
-                info.setdefault(raw_id, (symbol, genename))
+            cols = "raw_id, symbol, genename, ensembl_gene, ensembl_transcript"
+            try:
+                if species:
+                    c.execute("SELECT {} FROM gene_mapping WHERE species = ? AND raw_id IN ({})"
+                              .format(cols, qmarks), [species] + chunk)
+                else:
+                    c.execute("SELECT {} FROM gene_mapping WHERE raw_id IN ({})"
+                              .format(cols, qmarks), chunk)
+                rows = c.fetchall()
+            except sqlite3.OperationalError:   # gene_mapping without Ensembl columns
+                where = "species = ? AND " if species else ""
+                c.execute("SELECT raw_id, symbol, genename, NULL, NULL FROM gene_mapping "
+                          "WHERE {}raw_id IN ({})".format(where, qmarks),
+                          ([species] if species else []) + chunk)
+                rows = c.fetchall()
+            for raw_id, symbol, genename, ens_gene, ens_tx in rows:
+                info.setdefault(raw_id, (symbol, genename, ens_gene or None, ens_tx or None))
     finally:
         conn.close()
     return info
@@ -153,13 +176,13 @@ def collect_gene_edges(output_dir, enst_to_refseq, targets=None, genome="hg38"):
 def write_db(output_dir, db_path, sequence_rows, edges, gene_info, csv_name=None):
     """Write a fresh per-sequence result database (and optionally its CSV).
 
-    Schema (SCHEMA_VERSION 2):
+    Schema (SCHEMA_VERSION 3):
         sequences(sequence PK, base_id, header, label, variant, is_variant, seq)
         gene_tools(sequence, gene_id, tool, PRIMARY KEY (sequence, gene_id, tool))
-        gene_info(gene_id PK, gene_label, gene_name)
+        gene_info(gene_id PK, gene_label, gene_name, ensembl_gene, ensembl_transcript)
 
-    gene_info: gene_id -> (gene_label, gene_name); targets missing from it get
-    NULL label and name.
+    gene_info: gene_id -> (gene_label, gene_name, ensembl_gene,
+    ensembl_transcript) (see info_of); targets missing from it get NULLs.
 
     Writes to a temp file first then renames atomically so a partial write is
     never visible at db_path, and a reader holding the old file keeps it.
@@ -197,7 +220,9 @@ def write_db(output_dir, db_path, sequence_rows, edges, gene_info, csv_name=None
                 CREATE TABLE gene_info (
                     gene_id    TEXT PRIMARY KEY,
                     gene_label TEXT,
-                    gene_name  TEXT
+                    gene_name  TEXT,
+                    ensembl_gene       TEXT,
+                    ensembl_transcript TEXT
                 )
             """)
             c.executemany(
@@ -215,11 +240,9 @@ def write_db(output_dir, db_path, sequence_rows, edges, gene_info, csv_name=None
                  for tool in tools),
             )
             c.executemany(
-                "INSERT OR IGNORE INTO gene_info (gene_id, gene_label, gene_name) VALUES (?, ?, ?)",
-                ((gene_id,
-                  gene_info.get(gene_id, (None, None))[0],
-                  gene_info.get(gene_id, (None, None))[1])
-                 for gene_id in gene_ids),
+                "INSERT OR IGNORE INTO gene_info (gene_id, gene_label, gene_name, "
+                "ensembl_gene, ensembl_transcript) VALUES (?, ?, ?, ?, ?)",
+                ((gene_id,) + info_of(gene_info, gene_id) for gene_id in gene_ids),
             )
             c.execute("PRAGMA user_version = {}".format(SCHEMA_VERSION))
             conn.commit()
@@ -247,15 +270,17 @@ def _write_csv(output_dir, csv_path, sequence_rows, edges, gene_info):
         with open(tmp_path, "w") as fh:
             w = csv.writer(fh, lineterminator="\n")
             w.writerow(["sequence", "mirna", "variant", "gene_id",
-                        "gene_label", "gene_name", "tool"])
+                        "gene_label", "gene_name", "ensembl_gene",
+                        "ensembl_transcript", "tool"])
             for sequence in sorted(edges):
                 rec = by_id.get(sequence, {})
                 for gene_id in sorted(edges[sequence]):
-                    label, name = gene_info.get(gene_id, (None, None))
+                    label, name, ens_gene, ens_tx = info_of(gene_info, gene_id)
                     for tool in sorted(edges[sequence][gene_id]):
                         w.writerow([sequence, rec.get("base_id", sequence),
                                     rec.get("variant", ""), gene_id,
-                                    label or "", name or "", tool])
+                                    label or "", name or "", ens_gene or "",
+                                    ens_tx or "", tool])
         os.rename(tmp_path, csv_path)
     except Exception:
         if os.path.exists(tmp_path):
@@ -367,6 +392,26 @@ def _resolve_sequences(cursor, sequences):
     return _SequenceFilter(sequences)
 
 
+# Columns a result keyword is matched against (besides the tool name).
+_KEYWORD_COLUMNS = ("{gi}gene_label LIKE ? OR {gi}gene_name LIKE ? OR {gt}gene_id LIKE ? "
+                    "OR {eg} LIKE ? OR {et} LIKE ?")
+_KEYWORD_COUNT = 5
+
+
+def _ensembl_columns(cursor, alias):
+    """SQL for gene_info's Ensembl columns under `alias` (e.g. "gi."), or NULLs
+    for a database older than schema 3 that could not be rebuilt."""
+    cursor.execute("PRAGMA table_info(gene_info)")
+    if "ensembl_gene" in [row[1] for row in cursor.fetchall()]:
+        return alias + "ensembl_gene", alias + "ensembl_transcript"
+    return "NULL", "NULL"
+
+
+def _keyword_sql(cursor, gi, gt):
+    eg, et = _ensembl_columns(cursor, gi)
+    return _KEYWORD_COLUMNS.format(gi=gi, gt=gt, eg=eg, et=et)
+
+
 def _venn_stats(cursor, keyword_pattern=None, seq_filter=None):
     """Compute per-tool set sizes and all pairwise/higher-order intersections.
 
@@ -374,7 +419,8 @@ def _venn_stats(cursor, keyword_pattern=None, seq_filter=None):
     regardless of other tools — the standard input for Venn diagram libraries.
 
     keyword_pattern: SQL LIKE pattern (e.g. '%TP53%') matched against
-                     gene_label, gene_name, or tool name (OR logic). None = no filter.
+                     gene_label, gene_name, the target/Ensembl ids, or tool
+                     name (OR logic). None = no filter.
     seq_filter:      _SequenceFilter restricting which records' hits count.
     """
     seq_filter = seq_filter or _SequenceFilter(None)
@@ -392,9 +438,9 @@ def _venn_stats(cursor, keyword_pattern=None, seq_filter=None):
             "AND gene_id IN ("
             "SELECT gt2.gene_id FROM gene_tools gt2 "
             "LEFT JOIN gene_info gi2 ON gt2.gene_id = gi2.gene_id "
-            "WHERE (gi2.gene_label LIKE ? OR gi2.gene_name LIKE ? OR gt2.tool LIKE ?) {})"
+            "WHERE (" + _keyword_sql(cursor, "gi2.", "gt2.") + " OR gt2.tool LIKE ?) {})"
         ).format(seq_filter.sql("gt2."))
-        gene_filter_arg = [keyword_pattern, keyword_pattern, keyword_pattern] + seq_args
+        gene_filter_arg = [keyword_pattern] * (_KEYWORD_COUNT + 1) + seq_args
     else:
         gene_filter_sql = ""
         gene_filter_arg = []
@@ -539,16 +585,19 @@ def query_genes(db_path, sort_by="tool_count", order="desc", offset=0, number=20
         offset:    row offset for pagination
         number:    page size
         keyword:   optional substring matched (case-insensitive) against gene_label,
-                   gene_name, or tool name (OR logic)
+                   gene_name, gene_id, the Ensembl ids, or tool name (OR logic)
         sequences: ids of the records whose hits to show (see list_sequences).
                    None = the WT records. Several ids give their union, with a
                    tool counted once per gene however many records hit it.
 
     Returns a dict with keys: total_genes, total, genes, venn, selected.
-    Each gene entry contains: gene_id, gene_label, gene_name, tool_count, tools.
+    Each gene entry contains: gene_id, gene_label, gene_name, ensembl_gene,
+    ensembl_transcript, tool_count, tools.
     """
     sort_dir = "ASC" if order.lower() in ("asc", "ascend") else "DESC"
-    sort_col = "tool_count" if sort_by == "tool_count" else "gi.gene_label"
+    # A target without a label (many lncRNAs) sorts by its id.
+    sort_col = ("tool_count" if sort_by == "tool_count"
+                else "COALESCE(gi.gene_label, gt.gene_id) COLLATE NOCASE")
 
     filter_pattern = "%{}%".format(keyword) if keyword else None
 
@@ -561,11 +610,11 @@ def query_genes(db_path, sort_by="tool_count", order="desc", offset=0, number=20
 
         if filter_pattern:
             where_sql = (
-                "WHERE (gi.gene_label LIKE ? OR gi.gene_name LIKE ? "
+                "WHERE (" + _keyword_sql(c, "gi.", "gt.") + " "
                 "OR gt.gene_id IN (SELECT gt3.gene_id FROM gene_tools gt3 "
                 "WHERE gt3.tool LIKE ? {})) {}"
             ).format(seq_filter.sql("gt3."), seq_sql)
-            where_args = [filter_pattern, filter_pattern, filter_pattern] + seq_args + seq_args
+            where_args = [filter_pattern] * (_KEYWORD_COUNT + 1) + seq_args + seq_args
         else:
             where_sql = "WHERE 1=1 {}".format(seq_sql)
             where_args = list(seq_args)
@@ -590,11 +639,14 @@ def query_genes(db_path, sort_by="tool_count", order="desc", offset=0, number=20
         total = c.fetchone()[0]
 
         # Paginated gene rows (respects filter)
+        eg, et = _ensembl_columns(c, "gi.")
         c.execute(
             """
             SELECT   gt.gene_id,
                      gi.gene_label,
                      gi.gene_name,
+                     {eg},
+                     {et},
                      COUNT(DISTINCT gt.tool)       AS tool_count,
                      GROUP_CONCAT(DISTINCT gt.tool) AS tools
             FROM     gene_tools gt
@@ -603,7 +655,7 @@ def query_genes(db_path, sort_by="tool_count", order="desc", offset=0, number=20
             GROUP BY gt.gene_id
             ORDER BY {sort_col} {sort_dir}, gt.gene_id ASC
             LIMIT  ? OFFSET ?
-            """.format(where=where_sql, sort_col=sort_col, sort_dir=sort_dir),
+            """.format(where=where_sql, sort_col=sort_col, sort_dir=sort_dir, eg=eg, et=et),
             where_args + [number, offset],
         )
         genes = [
@@ -611,8 +663,10 @@ def query_genes(db_path, sort_by="tool_count", order="desc", offset=0, number=20
                 "gene_id":    row[0],
                 "gene_label": row[1],
                 "gene_name":  row[2],
-                "tool_count": row[3],
-                "tools":      sorted(row[4].split(",")),
+                "ensembl_gene":       row[3],
+                "ensembl_transcript": row[4],
+                "tool_count": row[5],
+                "tools":      sorted(row[6].split(",")),
             }
             for row in c.fetchall()
         ]
@@ -642,7 +696,8 @@ def compare_genes(db_path, wt, variant, status=None, keyword=None,
 
     Args:
         status:  restrict rows to one COMPARE_STATUSES value
-        keyword: case-insensitive substring of gene_id, gene_label or gene_name
+        keyword: case-insensitive substring of gene_id, gene_label, gene_name
+                 or the Ensembl ids
         sort_by: "status" (changed, lost, gained, shared; then most tools moved)
                  | "gene_label" | "delta" (number of tools moved)
         order:   "asc" | "desc" -- "desc" is the natural order for "status"
@@ -654,21 +709,23 @@ def compare_genes(db_path, wt, variant, status=None, keyword=None,
     conn = sqlite3.connect(db_path)
     try:
         c = conn.cursor()
+        eg, et = _ensembl_columns(c, "gi.")
         c.execute(
             """
-            SELECT gt.gene_id, gi.gene_label, gi.gene_name, gt.sequence, gt.tool
+            SELECT gt.gene_id, gi.gene_label, gi.gene_name, {}, {}, gt.sequence, gt.tool
             FROM   gene_tools gt
             LEFT JOIN gene_info gi ON gt.gene_id = gi.gene_id
             WHERE  gt.sequence IN (?, ?)
-            """,
+            """.format(eg, et),
             (wt, variant),
         )
         rows = {}
-        for gene_id, label, name, sequence, tool in c.fetchall():
+        for gene_id, label, name, ens_gene, ens_tx, sequence, tool in c.fetchall():
             r = rows.get(gene_id)
             if r is None:
                 r = rows[gene_id] = {
                     "gene_id": gene_id, "gene_label": label, "gene_name": name,
+                    "ensembl_gene": ens_gene, "ensembl_transcript": ens_tx,
                     "_wt": set(), "_variant": set(),
                 }
             (r["_wt"] if sequence == wt else r["_variant"]).add(tool)
@@ -707,7 +764,9 @@ def compare_genes(db_path, wt, variant, status=None, keyword=None,
         genes = [g for g in genes
                  if needle in (g["gene_id"] or "").lower()
                  or needle in (g["gene_label"] or "").lower()
-                 or needle in (g["gene_name"] or "").lower()]
+                 or needle in (g["gene_name"] or "").lower()
+                 or needle in (g["ensembl_gene"] or "").lower()
+                 or needle in (g["ensembl_transcript"] or "").lower()]
 
     reverse = order.lower() not in ("asc", "ascend")
     rank = dict((s, len(COMPARE_STATUSES) - i) for i, s in enumerate(COMPARE_STATUSES))

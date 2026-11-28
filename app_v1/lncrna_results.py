@@ -16,8 +16,11 @@ performs NO gene mapping:
   * each tool's raw output file is read with parse_result's per-tool parser,
     which extracts the ENST transcript and applies the same biophysical hit
     filters (seed match, dG/ddG cutoffs) as the gene flow.
-  * gene_info.gene_label is set to the transcript ID and gene_name to NULL --
-    no reference_mapping.db lookup.
+  * gene_info carries the transcript as ensembl_transcript, its gene as
+    ensembl_gene, and the gene's symbol / description (when the Ensembl
+    dump has one) as gene_label / gene_name, all from lncrna_reference.db
+    (lncrna_reference.lncrna_gene_info). Many lncRNAs have no symbol, so gene_label
+    is often NULL; the result sort falls back to the transcript id.
 
 Hits are kept per miRNA record (WT and each variant separately), exactly as the
 gene flow does; the network builder reuses collect_lncrna_edges() for its
@@ -35,7 +38,8 @@ from app_v1.parse_result import (
     parsePITAResults,
     _extract_lncrna_transcript_id,
 )
-from app_v1.result_db import SCHEMA_VERSION, schema_version, write_db
+from app_v1.lncrna_reference import lncrna_gene_info
+from app_v1.result_db import SCHEMA_VERSION, job_genome_for_output, schema_version, write_db
 from app_v1.sequence_ids import sequence_record
 
 LNCRNA_DB_FILENAME = "lncrna_result.db"
@@ -105,8 +109,9 @@ def collect_lncrna_edges(output_dir):
 
 def _build_lncrna_db(output_dir, db_path):
     """Parse lncRNA predictions and populate a fresh SQLite database whose schema
-    matches result_db so query_genes() can read it. gene_id == gene_label ==
-    transcript ID; gene_name is NULL (no gene mapping for lncRNA).
+    matches result_db so query_genes() can read it. gene_id ==
+    ensembl_transcript == the transcript id; gene_label / gene_name are the
+    gene's symbol / description, or NULL.
 
     Writes to a temp file then renames atomically (partial writes never visible).
     """
@@ -115,9 +120,11 @@ def _build_lncrna_db(output_dir, db_path):
     transcript_ids = set()
     for targets_of in edges.values():
         transcript_ids.update(targets_of.keys())
-    # gene_label = transcript ID so the existing table/sort/filter render the
-    # lncRNA accession; gene_name stays NULL (no symbol identity).
-    gene_info = dict((tid, (tid, None)) for tid in transcript_ids)
+    genome = job_genome_for_output(output_dir)
+    gene_info = dict(
+        (tid, (symbol, description, gene, tid))
+        for tid, (gene, symbol, description)
+        in lncrna_gene_info(transcript_ids, genome).items())
 
     write_db(output_dir, db_path, sequence_rows, edges, gene_info,
              csv_name=LNCRNA_PREDICTIONS_CSV)

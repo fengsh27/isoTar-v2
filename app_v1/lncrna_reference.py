@@ -4,7 +4,8 @@ The mir-lncrna workflow targets Ensembl/FlyBase/WormBase lncRNA transcripts,
 which do not live in reference_mapping.db (that DB is RefSeq/gene-symbol for the
 mRNA flow). Valid lncRNA transcript and gene ids come from the reference FASTAs
 (v2/opt/reference_files/*_lncRNAs.fasta) and are indexed into lncrna_reference.db
-by reference_mapping/build_lncrna_db.py -- schema (species, transcript_id, gene).
+by reference_mapping/build_lncrna_db.py -- schema (species, transcript_id, gene),
+plus lncrna_gene (species, gene, symbol, description) for labelling results.
 
 Kept Flask-free (like target_resolver.py) so it can be unit-tested and reused by
 the build script without importing the app.
@@ -121,3 +122,46 @@ def validate_lncrna_targets(targets, genome, db_path=None):
         "valid_count": valid_count,
         "invalid": invalid,
     }
+
+
+def lncrna_gene_info(transcript_ids, genome, db_path=None):
+    """Gene identity of lncRNA transcripts, for labelling results.
+
+    Returns {transcript_id: (gene, symbol, description)} keyed by the ids as
+    given; gene/symbol/description are None when unknown. Ids are looked up
+    version-normalized. A database built before lncrna_gene existed yields
+    genes without symbols rather than failing."""
+    db = db_path or DEFAULT_LNCRNA_DB
+    species = genome_to_species(genome)
+    ids = [t for t in transcript_ids if t]
+    out = dict((t, (None, None, None)) for t in ids)
+    if not ids or not os.path.exists(db):
+        return out
+    norm_of = dict((t, normalize_lncrna_id(t)) for t in ids)
+    gene_of, info_of = {}, {}
+    conn = sqlite3.connect(db)
+    try:
+        norms = sorted(set(norm_of.values()))
+        for chunk in _chunks(norms, _SQL_CHUNK):
+            q = ",".join(["?"] * len(chunk))
+            for tx, gene in conn.execute(
+                    "SELECT transcript_id, gene FROM lncrna_reference WHERE species = ? "
+                    "AND transcript_id IN ({})".format(q), [species] + chunk):
+                if gene:
+                    gene_of.setdefault(tx, gene)
+        try:
+            for chunk in _chunks(sorted(set(gene_of.values())), _SQL_CHUNK):
+                q = ",".join(["?"] * len(chunk))
+                for gene, symbol, description in conn.execute(
+                        "SELECT gene, symbol, description FROM lncrna_gene WHERE species = ? "
+                        "AND gene IN ({})".format(q), [species] + chunk):
+                    info_of[gene] = (symbol, description)
+        except sqlite3.OperationalError:   # no lncrna_gene table (older build)
+            pass
+    finally:
+        conn.close()
+    for t in ids:
+        gene = gene_of.get(norm_of[t])
+        symbol, description = info_of.get(gene, (None, None))
+        out[t] = (gene, symbol, description)
+    return out

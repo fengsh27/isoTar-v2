@@ -138,9 +138,10 @@ class RefreshScriptTest(unittest.TestCase):
         result_db.REFERENCE_MAPPING_DB = self.db
         try:
             self.assertEqual(result_db._load_gene_info(["NM_000546", "XM_005624312"], "hg38"),
-                             {"NM_000546": ("TP53", "tumor protein p53")})   # dog id is not an hg38 row
-            self.assertEqual(result_db._load_gene_info(["XM_005624312"], "cfa"),
-                             {"XM_005624312": ("BRCA1", "BRCA1 DNA repair associated")})
+                             {"NM_000546": ("TP53", "tumor protein p53",
+                                            "ENSG00000141510", "ENST00000269305.9")})  # dog id is not an hg38 row
+            info = result_db._load_gene_info(["XM_005624312"], "cfa")["XM_005624312"]
+            self.assertEqual(info[:2], ("BRCA1", "BRCA1 DNA repair associated"))
             self.assertIn("XM_005624312", result_db._load_gene_info(["XM_005624312"]))  # no genome: any row
             self.assertEqual(result_db.reference_mapping_version(), "2026-11-26")
         finally:
@@ -168,7 +169,7 @@ class LoadGeneInfoTest(unittest.TestCase):
         ids = ["NM_%06d" % i for i in range(2000)]
         info = result_db._load_gene_info(ids, "mmu")
         self.assertEqual(len(info), 2000)
-        self.assertEqual(info["NM_001999"], ("G1999", ""))
+        self.assertEqual(info["NM_001999"], ("G1999", "", None, None))
 
     def test_old_database_has_no_version(self):
         self.assertIsNone(result_db.reference_mapping_version())
