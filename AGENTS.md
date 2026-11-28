@@ -96,6 +96,19 @@
   species (`_load_gene_info(gene_ids, genome)`): the old species-blind lookup
   gave fly/zebrafish TargetScan hits human or mouse names and hid the bugs
   above. Symbol lookups rely on the `(species, symbol COLLATE NOCASE)` index.
+  `ensembl_lookup (species, ensembl_id, kind, raw_id)` (WITHOUT ROWID, rebuilt
+  with gene_mapping) resolves Ensembl ids: a gene id (ENSG/FBgn/WBGene) lists
+  every RefSeq isoform of the gene, a transcript id (stored unversioned;
+  WormBase names like `2L52.1a.1` kept whole) only its exact RefSeq twin.
+  Check `mapping_source.schema >= 2` before querying it.
+- Gene targets resolve in ONE place, `app_v1/target_resolver.py` (`_resolve`),
+  shared by `/api/v1/targets/validate` and job submission so they cannot
+  disagree: symbol or Ensembl gene id -> every RefSeq isoform of the gene;
+  Ensembl transcript id -> its exact twin or invalid (never widened to the
+  gene); RefSeq accession -> itself (API only; the website offers symbols and
+  Ensembl ids). Submission passes accessions through unchecked, validation
+  requires them in `gene_mapping`. Jobs record `target_resolution`. Large
+  isoform counts are real (BRCA1: 368 curated NMs in hg38).
   `mapping_source` holds provenance; its `version` is recorded in each job's
   `job.json` as `reference_mapping_version`.
 - To update it: `reference_mapping/refresh_gene_mapping.py` (replaces only

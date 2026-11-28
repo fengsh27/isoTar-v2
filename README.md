@@ -128,7 +128,7 @@ curl -s http://localhost:8080/api/v1/version
 
 ## Docker Build
 
-`app_v1/reference_mapping.db` (~122 MB) is stored with **Git LFS**, so build
+`app_v1/reference_mapping.db` (~160 MB) is stored with **Git LFS**, so build
 only from a checkout where LFS has fetched it. Without LFS the checkout holds a
 ~130-byte pointer file instead, the image ships it, and every gene-name and
 TargetScan lookup silently finds nothing.
@@ -223,22 +223,42 @@ whole job if any target is unresolved).
 | `genome` | string | no | Species code (default `hg38`). Requesting `Targetscan` for a genome it has no dataset for returns HTTP 400 — see [Supported Genomes](#supported-genomes--species) |
 | `target_type` | string | no | `gene` (default) or `lncrna` |
 
-`gene` checks HGNC symbols and RefSeq accessions against `gene_mapping`;
+`gene` resolves each target to RefSeq records of the job's species
+(`app_v1/target_resolver.py`, through `gene_mapping` and `ensembl_lookup`):
+
+| Target | Example | Selects |
+|--------|---------|---------|
+| Gene symbol (case-insensitive) | `TP53` | Every RefSeq isoform of the gene |
+| Ensembl / FlyBase / WormBase gene id (version optional) | `ENSG00000141510`, `FBgn0000017`, `WBGene00007063` | Every RefSeq isoform of the gene |
+| Ensembl / FlyBase transcript id (version optional), WormBase transcript name | `ENST00000269305.9`, `FBtr0070071`, `2L52.1a.1` | Only its exact RefSeq twin; a transcript without one is invalid, with a reason suggesting its gene |
+| RefSeq accession | `NM_000546` | Itself. Kept for API clients and the network pairs box; the website's miR-Target "Select Target" offers symbols and Ensembl ids only |
+
 `lncrna` checks Ensembl / FlyBase / WormBase lncRNA transcript and gene IDs.
 
 ```json
 {
   "genome": "hg38",
-  "species": "hsa",
+  "species": "hsa_hg38",
   "target_type": "gene",
-  "results": [{ "target": "TP53", "valid": true, "matched_by": "symbol" }],
+  "results": [
+    { "target": "ENSG00000141510", "valid": true, "matched_by": "ensembl_gene",
+      "symbol": "TP53", "refseq_count": 25, "reason": null },
+    { "target": "ENST00000413465", "valid": false, "matched_by": null,
+      "symbol": null, "refseq_count": 0,
+      "reason": "Ensembl transcript not found, or it has no exact RefSeq equivalent; enter its gene (Ensembl gene id or symbol) to select all isoforms" }
+  ],
   "valid_count": 1,
-  "invalid": []
+  "invalid": ["ENST00000413465"]
 }
 ```
 
-`matched_by` is `symbol` or `accession` for `gene` targets, `transcript` or
-`gene` for `lncrna` targets, and `null` when the target did not resolve.
+For `gene` targets `matched_by` is `symbol`, `ensembl_gene`,
+`ensembl_transcript`, `accession`, or `null` when the target did not resolve;
+`refseq_count` is how many RefSeq records it selects (TP53: 25, BRCA1: 368 —
+NCBI's clinical transcript series) and `reason` why an invalid target failed.
+For `lncrna` targets `matched_by` is `transcript` or `gene`. On a database
+without `ensembl_lookup` (`mapping_source.schema` < 2) Ensembl ids are invalid
+with a reason saying so.
 
 ---
 
@@ -266,7 +286,7 @@ Common fields:
 | `modifications` | string[] | no | Nucleotide substitutions, `"<pos>:<from>\|<to>"` — e.g. `"8:A\|G"` (1-based, counted on the mature sequence, or on the shifted one when `shift` is also given). `<from>` must be the base at that position: a variant that cannot be built (mismatched base, or outside 17–30 nt) is rejected with HTTP 400 giving the reason, for `variants` in network jobs too |
 | `shift` | string | no | Re-cut from the precursor, `"left\|right"` — e.g. `"-2\|-3"` |
 | `pre_id` | string | no | Precursor miRNA ID, for miRNAs with several precursors |
-| `targets` | string[] | no | Restrict prediction to these targets. Gene symbols/accessions resolve to RefSeq; lncRNA IDs are normalised. Any unresolved target rejects the job with HTTP 400 |
+| `targets` | string[] | no | Restrict prediction to these targets. Gene symbols, Ensembl gene / transcript ids and RefSeq accessions resolve to RefSeq exactly as in [Validate targets](#validate-targets); lncRNA IDs are normalised. Any unresolved target rejects the job with HTTP 400 listing `unresolved` and a `reasons` entry per target. The job records `target_resolution` (`[{target, matched_by, symbol, refseq_count}]`) |
 
 **`mir-network`** — a list of miRNAs across both pools:
 
@@ -723,13 +743,33 @@ map per assembly (`GRCh37`, `GRCh38`, `GRCm38`, `Release6`, `GRCz11`,
 removed 5,026 `Release6` (fly) rows that mapped FlyBase transcripts to mouse
 accessions, inherited from Ensembl's fly RefSeq cross-references.
 
+**`ensembl_lookup (species, ensembl_id, kind, raw_id)`** — Ensembl id to
+RefSeq, derived from `gene_mapping` by `refresh_gene_mapping.py` (~840,000
+rows), so an Ensembl id typed as a target resolves through an index.
+
+| Column | Meaning |
+|--------|---------|
+| `species` | As in `gene_mapping` |
+| `ensembl_id` | An Ensembl / FlyBase / WormBase **gene** id (`ENSG00000141510`, `FBgn0004034`, `WBGene00000001`), or a **transcript** id stored without its version (`ENST00000269305`, `FBtr0070071`); WormBase transcript names (`2L52.1a.1`) are names, kept whole |
+| `kind` | `gene` or `transcript` |
+| `raw_id` | The `gene_mapping.raw_id` it resolves to |
+
+`PRIMARY KEY (species, ensembl_id, raw_id)`, `WITHOUT ROWID`: the key is the
+table, so `(species, ensembl_id)` lookups need no second index (+37 MB instead
+of +74 MB). `gene_mapping`'s `|`-joined `ensembl_gene` lists are split, one row
+per gene. A gene id lists every RefSeq isoform of the gene (`ENSG00000141510`,
+TP53: 25 in hg38); a transcript id lists only its exact RefSeq twin
+(`ENST00000269305` -> `NM_000546`). Transcripts without a twin are absent.
+
 **`ensembl_mapping (ensembl_id, symbol)`** — human ENST to symbol; read only by
 the pre-`enst_refseq` fallback in `parse_result.py`.
 
 **`mapping_source (key, value)`** — provenance: `version` (the NCBI Gene release
-the mapping was built from), build time, per-file row counts, and the
-`enst_refseq` cleaning note. `version` is what jobs record as
-`reference_mapping_version`.
+the mapping was built from), `schema` (`2` = `gene_mapping` + `ensembl_lookup`;
+check it before querying `ensembl_lookup`), build time, per-file row counts, and
+the `enst_refseq` cleaning note. `version` is what jobs record as
+`reference_mapping_version`. `refresh_gene_mapping.py` replaces only its own
+keys, so the cleaning note survives a refresh.
 
 ### Updating it
 
