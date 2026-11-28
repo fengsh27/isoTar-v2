@@ -381,7 +381,10 @@ class LncrnaBuildTests(unittest.TestCase):
         res = result_db.query_genes(db, number=100)
         self.assertEqual(res["selected"], [WT])
         self.assertEqual(res["total_genes"], 2)
-        self.assertEqual(res["genes"][0]["gene_label"], res["genes"][0]["gene_id"])
+        # Identity comes from the committed lncrna_reference.db (no job.json -> hg38).
+        malat1 = dict((g["gene_id"], g) for g in res["genes"])["ENST00000534336"]
+        self.assertEqual((malat1["gene_label"], malat1["ensembl_gene"], malat1["ensembl_transcript"]),
+                         ("MALAT1", "ENSG00000251562", "ENST00000534336"))
         cmp_ = result_db.compare_genes(db, WT, VAR, number=100)
         self.assertEqual(cmp_["totals"], {"changed": 1, "lost": 1, "gained": 0, "shared": 0})
         self.assertTrue(os.path.exists(

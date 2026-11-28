@@ -48,6 +48,9 @@
   `v2/opt/reference_files/`.
 - lncRNA datasets: `/opt/reference_files/<code>_<assembly>_lncRNAs.fasta`. These
   are NOT committed — build them with `scripts/build_lncrna_references.sh`.
+  `app_v1/lncrna_reference.db` (committed) is built from them by
+  `reference_mapping/build_lncrna_db.py`: `lncrna_reference` (transcript ->
+  gene) and `lncrna_gene` (gene -> symbol, description; hg19 borrows hg38's).
 - miRNA metadata: `/opt/resources/` (`ISOTAR_RESOURCES_DIR`). Human is the
   un-prefixed `mature_pre_mirna_ext.json`; other species are
   `<code>_mature_pre_mirna_ext.json`, resolved at runtime from the miRBase
@@ -146,8 +149,17 @@
   shifted/modified variant are separate records (`app_v1/sequence_ids.py`),
   never merged, so `query_genes()` defaults to the WT view and
   `compare_genes()` classifies targets as shared/gained/lost/changed. The
-  schema is stamped in `PRAGMA user_version` (`result_db.SCHEMA_VERSION`);
-  an older cached file is rebuilt from the raw tool output on next access.
+  schema is stamped in `PRAGMA user_version` (`result_db.SCHEMA_VERSION`,
+  now 3); an older cached file is rebuilt from the raw tool output on next
+  access, and one that cannot be rebuilt still reads, with null Ensembl ids.
+- `gene_info` (schema 3) carries `ensembl_gene` / `ensembl_transcript` per
+  target, and they are in every `/result` row and both CSVs. Gene pool: from
+  `gene_mapping` (`result_db._load_gene_info` returns a 4-tuple; read it with
+  `info_of`, which pads 2-tuples). lncRNA pool: the transcript itself plus its
+  gene, symbol (`gene_label`) and description (`gene_name`) from
+  `lncrna_reference.db`'s `lncrna_gene` table (`lncrna_gene_info`); before
+  schema 3 an lncRNA's `gene_label` was its transcript id. The frontend shows
+  label + Ensembl ids and hides the RefSeq `gene_id` (kept in the CSV).
 
 ## Literature Verification (app_v1/verification/)
 - Checks a succeeded `mir-network` job's triplets (pair x bridge miRNA) against
