@@ -1089,11 +1089,13 @@ def validate_targets():
     """Check whether user-supplied targets exist in our reference data.
 
     body: {targets:[...], genome:"hg38", target_type:"gene"|"lncrna"}
-    ->    {genome, species, target_type, results:[{target,valid,matched_by}],
+    ->    {genome, species, target_type, results:[{target,valid,matched_by,...}],
            valid_count, invalid:[...]}
-    'gene' checks HGNC symbols / RefSeq accessions in gene_mapping; 'lncrna'
-    checks Ensembl/FlyBase/WormBase lncRNA transcript & gene ids. Read-only:
-    creates no job state."""
+    'gene' resolves gene symbols, Ensembl/FlyBase/WormBase gene and transcript
+    ids, and RefSeq accessions through gene_mapping / ensembl_lookup; each
+    result also carries symbol, refseq_count and, when invalid, a reason (see
+    target_resolver). 'lncrna' checks Ensembl/FlyBase/WormBase lncRNA
+    transcript & gene ids. Read-only: creates no job state."""
     data = request.get_json(force=True, silent=True) or {}
     targets = data.get("targets")
     genome = data.get("genome", "hg38")
@@ -1222,6 +1224,7 @@ def submit_job():
     # lncrna -> normalized transcript/gene ids filtered from the lncRNA reference.
     # Strict: any unknown target rejects the whole job.
     target_tokens = None
+    target_resolution = None
     if targets:
         if target_type == "lncrna":
             vres = _validate_lncrna_targets(targets, genome)
@@ -1237,19 +1240,26 @@ def submit_job():
             target_tokens = sorted({n for n in
                                     (_normalize_lncrna_id(t) for t in targets) if n})
         else:
-            accessions, unresolved = _resolve_targets(targets, genome)
+            target_details = []
+            accessions, unresolved = _resolve_targets(targets, genome, details=target_details)
             if unresolved:
                 logger.warning("job rejected: unresolved targets unresolved=%s species=%s",
                                unresolved, _genome_to_species(genome))
+                reasons = {d["target"]: d["reason"] for d in target_details}
                 return jsonify({
                     "error": "unresolved targets",
                     "unresolved": unresolved,
-                    "hint": "gene symbols not found in gene_mapping for species {}".format(
-                        _genome_to_species(genome)),
+                    "reasons": [{"target": t, "reason": reasons.get(t)} for t in unresolved],
+                    "hint": "targets must be gene symbols or Ensembl gene / transcript ids "
+                            "present for species {}".format(_genome_to_species(genome)),
                 }), 400
             if not accessions:
                 return jsonify({"error": "targets resolved to zero RefSeq accessions"}), 400
             target_tokens = sorted(accessions)
+            # What each requested target expanded to (the RefSeq ids are in
+            # targets.txt): provenance for gene- vs transcript-level selection.
+            target_resolution = [{k: d[k] for k in ("target", "matched_by", "symbol", "refseq_count")}
+                                 for d in target_details]
 
     job_id = str(uuid.uuid4())
     job_dir = _job_path(job_id)
@@ -1279,6 +1289,7 @@ def submit_job():
         "pre_id": pre_id,
         "targets": targets,
         "target_file": target_file,
+        "target_resolution": target_resolution,
         # Which gene_mapping release labels this job's targets and resolved
         # its gene-symbol targets (provenance).
         "reference_mapping_version": reference_mapping_version(),

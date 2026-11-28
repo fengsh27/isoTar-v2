@@ -223,22 +223,42 @@ whole job if any target is unresolved).
 | `genome` | string | no | Species code (default `hg38`). Requesting `Targetscan` for a genome it has no dataset for returns HTTP 400 — see [Supported Genomes](#supported-genomes--species) |
 | `target_type` | string | no | `gene` (default) or `lncrna` |
 
-`gene` checks HGNC symbols and RefSeq accessions against `gene_mapping`;
+`gene` resolves each target to RefSeq records of the job's species
+(`app_v1/target_resolver.py`, through `gene_mapping` and `ensembl_lookup`):
+
+| Target | Example | Selects |
+|--------|---------|---------|
+| Gene symbol (case-insensitive) | `TP53` | Every RefSeq isoform of the gene |
+| Ensembl / FlyBase / WormBase gene id (version optional) | `ENSG00000141510`, `FBgn0000017`, `WBGene00007063` | Every RefSeq isoform of the gene |
+| Ensembl / FlyBase transcript id (version optional), WormBase transcript name | `ENST00000269305.9`, `FBtr0070071`, `2L52.1a.1` | Only its exact RefSeq twin; a transcript without one is invalid, with a reason suggesting its gene |
+| RefSeq accession | `NM_000546` | Itself. Kept for API clients and the network pairs box; the website's miR-Target "Select Target" offers symbols and Ensembl ids only |
+
 `lncrna` checks Ensembl / FlyBase / WormBase lncRNA transcript and gene IDs.
 
 ```json
 {
   "genome": "hg38",
-  "species": "hsa",
+  "species": "hsa_hg38",
   "target_type": "gene",
-  "results": [{ "target": "TP53", "valid": true, "matched_by": "symbol" }],
+  "results": [
+    { "target": "ENSG00000141510", "valid": true, "matched_by": "ensembl_gene",
+      "symbol": "TP53", "refseq_count": 25, "reason": null },
+    { "target": "ENST00000413465", "valid": false, "matched_by": null,
+      "symbol": null, "refseq_count": 0,
+      "reason": "Ensembl transcript not found, or it has no exact RefSeq equivalent; enter its gene (Ensembl gene id or symbol) to select all isoforms" }
+  ],
   "valid_count": 1,
-  "invalid": []
+  "invalid": ["ENST00000413465"]
 }
 ```
 
-`matched_by` is `symbol` or `accession` for `gene` targets, `transcript` or
-`gene` for `lncrna` targets, and `null` when the target did not resolve.
+For `gene` targets `matched_by` is `symbol`, `ensembl_gene`,
+`ensembl_transcript`, `accession`, or `null` when the target did not resolve;
+`refseq_count` is how many RefSeq records it selects (TP53: 25, BRCA1: 368 —
+NCBI's clinical transcript series) and `reason` why an invalid target failed.
+For `lncrna` targets `matched_by` is `transcript` or `gene`. On a database
+without `ensembl_lookup` (`mapping_source.schema` < 2) Ensembl ids are invalid
+with a reason saying so.
 
 ---
 
@@ -266,7 +286,7 @@ Common fields:
 | `modifications` | string[] | no | Nucleotide substitutions, `"<pos>:<from>\|<to>"` — e.g. `"8:A\|G"` (1-based, counted on the mature sequence, or on the shifted one when `shift` is also given). `<from>` must be the base at that position: a variant that cannot be built (mismatched base, or outside 17–30 nt) is rejected with HTTP 400 giving the reason, for `variants` in network jobs too |
 | `shift` | string | no | Re-cut from the precursor, `"left\|right"` — e.g. `"-2\|-3"` |
 | `pre_id` | string | no | Precursor miRNA ID, for miRNAs with several precursors |
-| `targets` | string[] | no | Restrict prediction to these targets. Gene symbols/accessions resolve to RefSeq; lncRNA IDs are normalised. Any unresolved target rejects the job with HTTP 400 |
+| `targets` | string[] | no | Restrict prediction to these targets. Gene symbols, Ensembl gene / transcript ids and RefSeq accessions resolve to RefSeq exactly as in [Validate targets](#validate-targets); lncRNA IDs are normalised. Any unresolved target rejects the job with HTTP 400 listing `unresolved` and a `reasons` entry per target. The job records `target_resolution` (`[{target, matched_by, symbol, refseq_count}]`) |
 
 **`mir-network`** — a list of miRNAs across both pools:
 
