@@ -6,6 +6,13 @@ to a `frankfeng78/isotar-v2` Docker image tag and a `vX.Y.Z` git tag.
 
 New releases are cut with `scripts/release.sh <major|minor|patch>`.
 
+## 0.3.39 - 2026-11-29
+
+- fix(targetscan): resolve twinless TargetScan transcripts through their gene
+- fix(demo): pin precursors in the demo job payloads
+- chore(demo): script that submits the three demo jobs and prints the follow-up
+- feat(jobs): demo jobs registry, listing route and read-only guards
+
 ## 0.3.38 - 2026-11-28
 
 - feat(results): carry Ensembl ids and lncRNA gene labels in result rows
