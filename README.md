@@ -189,6 +189,10 @@ docker run -d \
 
 The API is available at `http://localhost:8080/api/v1/`.
 
+The commands below name the container `isotar`, as above. With
+`docker-compose.yml` it is `isotar-v2-backend`: substitute your container's
+name.
+
 ### Warming up result indexes
 
 Finished jobs cache their result databases (`result.db`, `lncrna_result.db`,
@@ -216,13 +220,27 @@ index failed; the line names the job and the error.
 The site can offer one finished job per workflow as a demo ("View demo results"
 on the frontend's home page), so a visitor sees a complete miR-Target,
 miR-LncRNA or miR-Network result before running anything. Submit the three jobs
-as usual (`scripts/submit_demo_jobs.sh [API_BASE]` posts a ready-made set from
-the host: hsa-let-7a-5p with a seed edit, hsa-miR-101-3p with 6:U|A, and a
-miR-101-3p ceRNA network pairing documented miR-101 targets with well-known
-lncRNAs, plus GAPDH as a negative control, and prints the follow-up
-commands), let them finish, run enrichment (and, for the network job,
-literature verification with model reading) on them once, then register them
-from inside the container:
+as usual (`scripts/submit_demo_jobs.sh` posts a ready-made set:
+hsa-let-7a-5p with a seed edit, hsa-miR-101-3p with 6:U|A, and a miR-101-3p
+ceRNA network pairing documented miR-101 targets with well-known lncRNAs, plus
+GAPDH as a negative control, and prints the follow-up commands), let them
+finish, run enrichment (and, for the network job, literature verification with
+model reading) on them once, then register them from inside the container.
+
+The script runs from a checkout (`scripts/submit_demo_jobs.sh [API_BASE]`,
+default `http://localhost:8080`; needs curl and python3) or from the image
+alone, which ships it as `/opt/scripts/submit_demo_jobs.sh`. Set
+`ISOTAR_CONTAINER` to your container's name so the commands it prints can be
+pasted as they are:
+
+```bash
+# compose: the backend port is not published, but the frontend proxies /api/v1
+ISOTAR_CONTAINER=isotar-v2-backend scripts/submit_demo_jobs.sh http://localhost:9501
+# or with no checkout, from inside the backend container
+docker exec -e ISOTAR_CONTAINER=isotar-v2-backend isotar-v2-backend bash /opt/scripts/submit_demo_jobs.sh
+```
+
+Registering takes one job id per call:
 
 ```bash
 docker exec -w / isotar python3.6 -m app_v1.demo_jobs mark <job_id>       # one per workflow; replaces the previous one
