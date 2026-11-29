@@ -6,6 +6,11 @@ to a `frankfeng78/isotar-v2` Docker image tag and a `vX.Y.Z` git tag.
 
 New releases are cut with `scripts/release.sh <major|minor|patch>`.
 
+## 0.3.40 - 2026-11-29
+
+- chore(demo): ship the demo-job submitter in the image
+- chore(demo): network demo pairs that bridge
+
 ## 0.3.39 - 2026-11-29
 
 - fix(targetscan): resolve twinless TargetScan transcripts through their gene
