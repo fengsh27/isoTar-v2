@@ -211,6 +211,33 @@ build, runs as its own process (the API keeps serving), and writes each database
 atomically, so it is safe while the server is up. Exit code 1 means at least one
 index failed; the line names the job and the error.
 
+### Demo jobs
+
+The site can offer one finished job per workflow as a demo ("View demo results"
+on the frontend's home page), so a visitor sees a complete miR-Target,
+miR-LncRNA or miR-Network result before running anything. Submit the three jobs
+as usual (`scripts/submit_demo_jobs.sh [API_BASE]` posts a ready-made set from
+the host: hsa-let-7a-5p with a seed edit, hsa-miR-101-3p with 6:U|A, and a
+miR-101-3p ceRNA network on its published axes, and prints the follow-up
+commands), let them finish, run enrichment (and, for the network job,
+literature verification with model reading) on them once, then register them
+from inside the container:
+
+```bash
+docker exec -w / isotar python3.6 -m app_v1.demo_jobs mark <job_id>       # one per workflow; replaces the previous one
+docker exec -w / isotar python3.6 -m app_v1.demo_jobs list                # registry and whether each job is served
+docker exec -w / isotar python3.6 -m app_v1.demo_jobs unmark mir-network  # by workflow or job id
+```
+
+The registry is `demo_jobs.json` in the job directory, so it survives image
+upgrades and is empty on a fresh server; the frontend hides the menu until
+something is registered. A demo job is shared by every visitor, so the API
+refuses to delete, kill, enrich or verify it (HTTP 409, see
+[Demo jobs](#demo-jobs-1) in the REST API) and marks it `"demo": true` in its
+status; the frontend shows a banner and hides those actions. Only a succeeded
+job can be marked, and a registered job that was later removed or re-run
+drops out of the listing until it is marked again.
+
 `.env.template` lists every environment variable the server reads, with the
 defaults and a note on what each one changes. The two optional feature blocks
 are the NCBI E-utilities credentials and the Anthropic-compatible gateway
@@ -700,6 +727,37 @@ DELETE /api/v1/jobs/<job_id>
 ```
 
 Removes all files and metadata for the job.
+
+---
+
+### Demo jobs
+
+```
+GET /api/v1/jobs/demo
+```
+
+The jobs registered with `python3.6 -m app_v1.demo_jobs mark` (see
+[Demo jobs](#demo-jobs) under Running), one per workflow in the order
+`mir-target`, `mir-lncrna`, `mir-network`, each with the `job.json` fields a
+menu entry needs:
+
+```json
+{"demo_jobs": [
+  {"workflow": "mir-target", "job_id": "…", "mirna_id": "hsa-let-7a-5p",
+   "genome": "hg38", "tools": ["miRanda", "..."], "modifications": ["4:C|U"],
+   "finished_at": 1764300000},
+  {"workflow": "mir-network", "job_id": "…", "mirna_ids": ["hsa-miR-101-3p"],
+   "genome": "hg38", "tools": ["..."], "pair_count": 9, "finished_at": 1764300000}
+]}
+```
+
+A registered job that no longer exists or is not `succeeded` is left out, so
+the list never points at a dead job; `[]` when nothing is registered. The status
+of a demo job (`GET /api/v1/jobs/<job_id>`) carries `"demo": true`, and
+`DELETE`, `POST .../kill`, `POST .../enrichment` and `POST .../verification`
+on it answer `409 {"error": "demo jobs are read-only", "action": "<which>",
+"hint": "..."}`: the job is shared by every visitor, and enrichment and
+verification write into its directory. All `GET` routes work as for any job.
 
 ---
 
