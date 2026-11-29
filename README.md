@@ -218,7 +218,8 @@ on the frontend's home page), so a visitor sees a complete miR-Target,
 miR-LncRNA or miR-Network result before running anything. Submit the three jobs
 as usual (`scripts/submit_demo_jobs.sh [API_BASE]` posts a ready-made set from
 the host: hsa-let-7a-5p with a seed edit, hsa-miR-101-3p with 6:U|A, and a
-miR-101-3p ceRNA network on its published axes, and prints the follow-up
+miR-101-3p ceRNA network pairing documented miR-101 targets with well-known
+lncRNAs, plus GAPDH as a negative control, and prints the follow-up
 commands), let them finish, run enrichment (and, for the network job,
 literature verification with model reading) on them once, then register them
 from inside the container:
