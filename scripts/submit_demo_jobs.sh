@@ -14,6 +14,8 @@
 #   miR-Network  hsa-miR-101-3p with published ceRNA axes (MALAT1/MCL1,
 #                NEAT1/RAC1), the canonical target EZH2 and GAPDH as a negative
 #                control; restrict_to_pairs, so a few minutes.
+# Both miRNAs have several precursors with the same mature sequence, so the
+# variant builder needs an explicit one; the canonical -1 locus is pinned.
 # A modification whose base does not match the catalog is rejected at
 # submission with the reason: fix the position and re-run.
 set -euo pipefail
@@ -38,21 +40,21 @@ print(d["job_id"])')" || { echo "$label: submission failed" >&2; exit 1; }
 
 TARGET_BODY='{
   "workflow": "mir-target", "genome": "hg38",
-  "mirna_id": "hsa-let-7a-5p",
+  "mirna_id": "hsa-let-7a-5p", "pre_id": "hsa-let-7a-1",
   "tools": ["miRanda", "miRmap", "RNAhybrid", "PITA", "Targetscan", "DMISO"],
   "modifications": ["3:A|G"]
 }'
 
 LNCRNA_BODY='{
   "workflow": "mir-lncrna", "genome": "hg38",
-  "mirna_id": "hsa-miR-101-3p",
+  "mirna_id": "hsa-miR-101-3p", "pre_id": "hsa-mir-101-1",
   "tools": ["miRanda", "miRmap", "RNAhybrid", "PITA", "DMISO"],
   "modifications": ["6:U|A"]
 }'
 
 NETWORK_BODY='{
   "workflow": "mir-network", "genome": "hg38",
-  "mirna_ids": ["hsa-miR-101-3p"],
+  "mirna_ids": ["hsa-miR-101-3p"], "pre_ids": {"hsa-miR-101-3p": "hsa-mir-101-1"},
   "tools": ["miRanda", "miRmap", "RNAhybrid", "PITA", "Targetscan", "DMISO"],
   "variants": {"hsa-miR-101-3p": [{"modifications": ["6:U|A"]}]},
   "restrict_to_pairs": true,
