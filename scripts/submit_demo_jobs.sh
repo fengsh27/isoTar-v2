@@ -5,8 +5,18 @@
 #
 #   scripts/submit_demo_jobs.sh [API_BASE]        # default http://localhost:8080
 #
-# Runs from the host against the API (not inside the image). Needs curl and
-# python3. The inputs are the testers' well-known cases on hg38, each with one
+# Runs from the host (needs curl and python3) or inside the backend container,
+# where the image ships it as /opt/scripts/submit_demo_jobs.sh and the default
+# API_BASE is the backend itself:
+#
+#   docker exec -e ISOTAR_CONTAINER=isotar-v2-backend isotar-v2-backend \
+#       bash /opt/scripts/submit_demo_jobs.sh
+#
+# ISOTAR_CONTAINER (default isotar) is the backend container's name, used only
+# in the follow-up commands printed at the end; docker-compose.yml names it
+# isotar-v2-backend. Inside the container the printed curl commands are
+# prefixed with `docker exec <container>`, since API_BASE is then reachable
+# only from there. The inputs are the testers' well-known cases on hg38, each with one
 # variant so the WT-vs-variant comparison has something to show:
 #   miR-Target   hsa-let-7a-5p, six tools, A-to-I edit in the seed (3:A|G);
 #                genome-wide, so expect one to a few hours (RNAhybrid).
@@ -31,6 +41,11 @@ set -euo pipefail
 
 API="${1:-http://localhost:8080}"
 API="${API%/}"
+CONTAINER="${ISOTAR_CONTAINER:-isotar}"
+# Inside the image the API at localhost is the container's own, so the printed
+# curl commands must run there too.
+IN=""
+[ -f /app_v1/demo_jobs.py ] && IN="docker exec $CONTAINER "
 
 submit() {
     local label="$1" body="$2"
@@ -88,18 +103,18 @@ submit "mir-network" "$NETWORK_BODY" network_id
 cat <<NEXT_STEPS_END
 
 Watch them finish:
-  curl -s $API/api/v1/jobs/$target_id | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])'
+  ${IN}curl -s $API/api/v1/jobs/$target_id | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])'
   (same for $lncrna_id and $network_id)
 
 When all three are succeeded, compute what the demos should show, once:
-  curl -sS -X POST -H 'Content-Type: application/json' -d '{"organism": "Human"}' \\
+  ${IN}curl -sS -X POST -H 'Content-Type: application/json' -d '{"organism": "Human"}' \\
        $API/api/v1/jobs/$target_id/enrichment
-  curl -sS -X POST -H 'Content-Type: application/json' -d '{"tissue": "breast", "llm_review": true}' \\
+  ${IN}curl -sS -X POST -H 'Content-Type: application/json' -d '{"tissue": "breast", "llm_review": true}' \\
        $API/api/v1/jobs/$network_id/verification
 
-Then register them (inside the backend container):
-  docker exec -w / isotar python3.6 -m app_v1.demo_jobs mark $target_id
-  docker exec -w / isotar python3.6 -m app_v1.demo_jobs mark $lncrna_id
-  docker exec -w / isotar python3.6 -m app_v1.demo_jobs mark $network_id
-  docker exec -w / isotar python3.6 -m app_v1.demo_jobs list
+Then register them, one job per call:
+  docker exec -w / $CONTAINER python3.6 -m app_v1.demo_jobs mark $target_id
+  docker exec -w / $CONTAINER python3.6 -m app_v1.demo_jobs mark $lncrna_id
+  docker exec -w / $CONTAINER python3.6 -m app_v1.demo_jobs mark $network_id
+  docker exec -w / $CONTAINER python3.6 -m app_v1.demo_jobs list
 NEXT_STEPS_END

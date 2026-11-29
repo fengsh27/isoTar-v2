@@ -203,5 +203,10 @@ RUN chmod a+x /opt/rabbitmq.sh
 ADD kill_zombies.sh /opt/
 RUN chmod a+x /opt/kill_zombies.sh
 
+# Demo-job submitter, so an install from the image alone can build its demos
+# (README, "Demo jobs"); it talks to the API at localhost:8080 by default.
+COPY scripts/submit_demo_jobs.sh /opt/scripts/submit_demo_jobs.sh
+RUN chmod a+x /opt/scripts/submit_demo_jobs.sh
+
 # Start processes
 CMD ["/usr/bin/supervisord"]
