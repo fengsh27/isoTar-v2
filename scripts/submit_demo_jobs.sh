@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Submit the three demo jobs (one per workflow) to a running isoTar backend,
+# then print what to do once they finish: run enrichment and verification once,
+# and register them with `python3.6 -m app_v1.demo_jobs mark`.
+#
+#   scripts/submit_demo_jobs.sh [API_BASE]        # default http://localhost:8080
+#
+# Runs from the host against the API (not inside the image). Needs curl and
+# python3. The inputs are the testers' well-known cases on hg38, each with one
+# variant so the WT-vs-variant comparison has something to show:
+#   miR-Target   hsa-let-7a-5p, six tools, A-to-I edit in the seed (3:A|G);
+#                genome-wide, so expect one to a few hours (RNAhybrid).
+#   miR-LncRNA   hsa-miR-101-3p, five tools, 6:U|A; genome-wide (~3-4 h).
+#   miR-Network  hsa-miR-101-3p with published ceRNA axes (MALAT1/MCL1,
+#                NEAT1/RAC1), the canonical target EZH2 and GAPDH as a negative
+#                control; restrict_to_pairs, so a few minutes.
+# A modification whose base does not match the catalog is rejected at
+# submission with the reason: fix the position and re-run.
+set -euo pipefail
+
+API="${1:-http://localhost:8080}"
+API="${API%/}"
+
+submit() {
+    local label="$1" body="$2"
+    local resp
+    resp="$(curl -sS -X POST -H 'Content-Type: application/json' -d "$body" "$API/api/v1/jobs")"
+    local job_id
+    job_id="$(printf '%s' "$resp" | python3 -c 'import json,sys
+d = json.load(sys.stdin)
+if "job_id" not in d:
+    sys.stderr.write("error: %s\n" % json.dumps(d))
+    sys.exit(1)
+print(d["job_id"])')" || { echo "$label: submission failed" >&2; exit 1; }
+    echo "$label $job_id"
+    eval "$3=\$job_id"
+}
+
+TARGET_BODY='{
+  "workflow": "mir-target", "genome": "hg38",
+  "mirna_id": "hsa-let-7a-5p",
+  "tools": ["miRanda", "miRmap", "RNAhybrid", "PITA", "Targetscan", "DMISO"],
+  "modifications": ["3:A|G"]
+}'
+
+LNCRNA_BODY='{
+  "workflow": "mir-lncrna", "genome": "hg38",
+  "mirna_id": "hsa-miR-101-3p",
+  "tools": ["miRanda", "miRmap", "RNAhybrid", "PITA", "DMISO"],
+  "modifications": ["6:U|A"]
+}'
+
+NETWORK_BODY='{
+  "workflow": "mir-network", "genome": "hg38",
+  "mirna_ids": ["hsa-miR-101-3p"],
+  "tools": ["miRanda", "miRmap", "RNAhybrid", "PITA", "Targetscan", "DMISO"],
+  "variants": {"hsa-miR-101-3p": [{"modifications": ["6:U|A"]}]},
+  "restrict_to_pairs": true,
+  "pairs": [
+    {"gene": "MCL1",  "lncrna": "ENST00000534336"},
+    {"gene": "RAC1",  "lncrna": "ENST00000499732"},
+    {"gene": "EZH2",  "lncrna": "ENST00000499732"},
+    {"gene": "EZH2",  "lncrna": "ENST00000521399"},
+    {"gene": "ZEB1",  "lncrna": "ENST00000434839"},
+    {"gene": "GAPDH", "lncrna": "ENST00000534336"}
+  ]
+}'
+
+echo "submitting demo jobs to $API"
+submit "mir-target " "$TARGET_BODY" target_id
+submit "mir-lncrna " "$LNCRNA_BODY" lncrna_id
+submit "mir-network" "$NETWORK_BODY" network_id
+
+cat <<NEXT_STEPS_END
+
+Watch them finish:
+  curl -s $API/api/v1/jobs/$target_id | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])'
+  (same for $lncrna_id and $network_id)
+
+When all three are succeeded, compute what the demos should show, once:
+  curl -sS -X POST -H 'Content-Type: application/json' -d '{"organism": "Human"}' \\
+       $API/api/v1/jobs/$target_id/enrichment
+  curl -sS -X POST -H 'Content-Type: application/json' -d '{"tissue": "breast", "llm_review": true}' \\
+       $API/api/v1/jobs/$network_id/verification
+
+Then register them (inside the backend container):
+  docker exec -w / isotar python3.6 -m app_v1.demo_jobs mark $target_id
+  docker exec -w / isotar python3.6 -m app_v1.demo_jobs mark $lncrna_id
+  docker exec -w / isotar python3.6 -m app_v1.demo_jobs mark $network_id
+  docker exec -w / isotar python3.6 -m app_v1.demo_jobs list
+NEXT_STEPS_END

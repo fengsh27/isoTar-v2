@@ -216,9 +216,12 @@ index failed; the line names the job and the error.
 The site can offer one finished job per workflow as a demo ("View demo results"
 on the frontend's home page), so a visitor sees a complete miR-Target,
 miR-LncRNA or miR-Network result before running anything. Submit the three jobs
-as usual, let them finish, run enrichment (and, for the network job, literature
-verification with model reading) on them once, then register them from inside
-the container:
+as usual (`scripts/submit_demo_jobs.sh [API_BASE]` posts a ready-made set from
+the host: hsa-let-7a-5p with a seed edit, hsa-miR-101-3p with 6:U|A, and a
+miR-101-3p ceRNA network on its published axes, and prints the follow-up
+commands), let them finish, run enrichment (and, for the network job,
+literature verification with model reading) on them once, then register them
+from inside the container:
 
 ```bash
 docker exec -w / isotar python3.6 -m app_v1.demo_jobs mark <job_id>       # one per workflow; replaces the previous one
