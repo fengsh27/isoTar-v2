@@ -39,7 +39,8 @@ from app_v1.parse_result import (
     build_enst_to_refseq_map,
     _extract_lncrna_transcript_id,
 )
-from app_v1.result_db import _load_gene_info, job_genome_for_output, collect_gene_edges
+from app_v1.result_db import (
+    SCHEMA_VERSION, _load_gene_info, collect_gene_edges, job_genome_for_output, schema_version)
 from app_v1.lncrna_results import collect_lncrna_edges
 from app_v1.sequence_ids import mirna_node_id, mirna_base_id, mirna_node_label
 
@@ -200,6 +201,7 @@ def _build_network_db(output_dir, db_path):
                 ((gid, gene_info.get(gid, (None, None))[0] or gid,
                   gene_info.get(gid, (None, None))[1]) for gid in gene_ids),
             )
+            c.execute("PRAGMA user_version = {}".format(SCHEMA_VERSION))
             conn.commit()
         finally:
             conn.close()
@@ -211,9 +213,11 @@ def _build_network_db(output_dir, db_path):
 
 
 def ensure_network_db(output_dir):
-    """Return path to network.db, building it from both pools if it is absent."""
+    """Return path to network.db, building it from both pools if it is absent
+    or older than result_db.SCHEMA_VERSION (whose gene edges it caches; a file
+    from before network.db carried a version reads as 0)."""
     db_path = os.path.join(output_dir, NETWORK_DB_FILENAME)
-    if not os.path.exists(db_path):
+    if not os.path.exists(db_path) or schema_version(db_path) < SCHEMA_VERSION:
         _build_network_db(output_dir, db_path)
     return db_path
 

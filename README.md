@@ -828,7 +828,22 @@ across species.
 map per assembly (`GRCh37`, `GRCh38`, `GRCm38`, `Release6`, `GRCz11`,
 `WBcel235`). No script builds it; `reference_mapping/clean_enst_refseq.py`
 removed 5,026 `Release6` (fly) rows that mapped FlyBase transcripts to mouse
-accessions, inherited from Ensembl's fly RefSeq cross-references.
+accessions, inherited from Ensembl's fly RefSeq cross-references. It holds exact
+transcript twins only; a TargetScan transcript without one resolves through
+`targetscan_transcript` below.
+
+**`targetscan_transcript (build, transcript, gene)`** — every transcript in the
+TargetScan dataset of `GRCh37` / `GRCh38` (the human dataset serves both),
+`GRCm38` and `Release6`, with its Ensembl / FlyBase gene, from TargetScan's
+`Gene_info.txt`; built by `reference_mapping/build_targetscan_transcripts.py`.
+A quarter of the human transcripts TargetScan scans have no RefSeq twin (its
+representative transcript of a gene is often an Ensembl model RefSeq never
+mirrored: EZH2's is `ENST00000478654`), and every hit on one used to be dropped
+— 1,178 of 5,040 human hit transcripts for hsa-miR-101-3p, EZH2 among them. Such
+a transcript now maps to its gene's RefSeq records (through `ensembl_lookup`),
+minus any record whose own twin TargetScan scanned, since that record already
+has TargetScan's verdict. On hsa-let-7a-5p this takes TargetScan from 2,908 to
+3,439 genes. Zebrafish and worm datasets name genes already and need no rows.
 
 **`ensembl_lookup (species, ensembl_id, kind, raw_id)`** — Ensembl id to
 RefSeq, derived from `gene_mapping` by `refresh_gene_mapping.py` (~840,000
@@ -869,6 +884,10 @@ source with its release date). Then, in order:
 python3 reference_mapping/refresh_gene_mapping.py --dry-run   # build and check a copy
 python3 reference_mapping/refresh_gene_mapping.py             # replace gene_mapping only
 python3 reference_mapping/clean_enst_refseq.py --gene2ensembl gene2ensembl.gz
+G=tools/TargetScan/Datasets/Gene_info/Gene_info.txt       # human; mouse and fly from
+python3 reference_mapping/build_targetscan_transcripts.py \  # targetscan.org (see the script)
+    --gene-info GRCh38=$G --gene-info GRCh37=$G \
+    --gene-info GRCm38=mmu_Gene_info.txt --gene-info Release6=fly_Gene_info.txt
 ```
 
 Both scripts work on a copy, check it (other tables unchanged, row counts,
@@ -920,7 +939,8 @@ isoTar-v2/
 ├── reference_mapping/          # Sources and builders for the reference DBs
 │   ├── refseq_mapping/         # gene_mapping inputs (*.tsv.gz), builder, SOURCES.txt
 │   ├── refresh_gene_mapping.py # Replace gene_mapping in reference_mapping.db
-│   └── clean_enst_refseq.py    # Drop enst_refseq rows pointing at another organism
+│   ├── clean_enst_refseq.py    # Drop enst_refseq rows pointing at another organism
+│   └── build_targetscan_transcripts.py  # TargetScan transcript -> gene (twinless fallback)
 ├── scripts/                    # release.sh, reference builders, helpers
 ├── Dockerfile                  # Production image (builds on base)
 ├── isotar-base.Dockerfile      # Base image (Ubuntu 16.04 + Python 3.6 / 3.11)
