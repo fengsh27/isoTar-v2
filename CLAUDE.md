@@ -137,6 +137,14 @@
 - Three workflows: `mir-target` (gene pool), `mir-lncrna` (lncRNA pool,
   TargetScan rejected), `mir-network` (both pools into `output/gene/` and
   `output/lncrna/`, then joined into a tripartite graph).
+- Demo jobs (`app_v1/demo_jobs.py`): `<jobs_dir>/demo_jobs.json` maps each
+  workflow to one succeeded job, maintained with `python3.6 -m app_v1.demo_jobs
+  mark|unmark|list` inside the container. `GET /api/v1/jobs/demo` lists them
+  (dead or unfinished entries skipped), a demo job's status carries
+  `"demo": true`, and DELETE / kill / enrichment POST / verification POST on
+  it return 409 via `_demo_refusal` (shared by every visitor; enrichment and
+  verification write into the job dir). Run enrichment and verification once
+  before marking. The registry is per server, never hard-coded in the frontend.
 - Results are indexed by the worker: `run_job`'s last step (`indexing`,
   `app_v1/result_indexes.py`) builds and caches `result.db` (gene pool) /
   `lncrna_result.db` (lncRNA pool) / `network.db` in the output directory,

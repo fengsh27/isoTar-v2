@@ -23,6 +23,7 @@ from app_v1.result_db import (
     reference_mapping_version,
 )
 from app_v1.lncrna_results import ensure_lncrna_db
+from app_v1.demo_jobs import demo_jobs as _demo_jobs, is_demo_job
 from app_v1.result_indexes import build_result_indexes
 from app_v1.network_results import (
     build_network,
@@ -1303,11 +1304,37 @@ def submit_job():
     return jsonify({"job_id": job_id, "task_id": task.id}), 202
 
 
+def _demo_refusal(job_id, action):
+    """409 for a request that would change or remove a demo job, else None.
+    Demo jobs (app_v1/demo_jobs.py) are shared by every visitor; enrichment
+    and verification write into the job directory, so one visitor's run would
+    replace what everyone else sees."""
+    if not is_demo_job(BASE_DIR, job_id):
+        return None
+    logger.info("refused %s on demo job job_id=%s", action, job_id)
+    return jsonify({
+        "error": "demo jobs are read-only",
+        "action": action,
+        "hint": "Run the same analysis as your own job to change it.",
+    }), 409
+
+
+@app.route("/api/v1/jobs/demo", methods=["GET"])
+def list_demo_jobs():
+    """One succeeded job per workflow, registered with
+    `python3.6 -m app_v1.demo_jobs mark <job_id>`; empty until then."""
+    resp = jsonify({"demo_jobs": _demo_jobs(BASE_DIR)})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.route("/api/v1/jobs/<job_id>", methods=["GET"])
 def job_status(job_id):
     if not os.path.exists(_job_meta_path(job_id)):
         return jsonify({"error": "job not found"}), 404
     meta = _load_meta(job_id)
+    if is_demo_job(BASE_DIR, job_id):
+        meta["demo"] = True
     progress = _load_progress(job_id)
     if progress is not None:
         meta["progress"] = progress
@@ -1622,6 +1649,9 @@ def job_result_download(job_id):
 def job_enrichment(job_id):
     if not os.path.exists(_job_meta_path(job_id)):
         return jsonify({"error": "job not found"}), 404
+    refused = _demo_refusal(job_id, "enrichment")
+    if refused:
+        return refused
 
     data = request.get_json(force=True, silent=True) or {}
     # genes is optional. Without it the task enriches the job's own predicted
@@ -1862,6 +1892,9 @@ def get_job_enrichment_dotplot(job_id):
 def kill_job(job_id):
     if not os.path.exists(_job_meta_path(job_id)):
         return jsonify({"error": "job not found"}), 404
+    refused = _demo_refusal(job_id, "kill")
+    if refused:
+        return refused
     meta = _load_meta(job_id)
     if meta.get("status") not in ("queued", "running"):
         logger.warning("kill requested but job not killable job_id=%s status=%s",
@@ -1881,6 +1914,9 @@ def kill_job(job_id):
 def delete_job(job_id):
     if not os.path.exists(_job_meta_path(job_id)):
         return jsonify({"error": "job not found"}), 404
+    refused = _demo_refusal(job_id, "delete")
+    if refused:
+        return refused
     shutil.rmtree(_job_path(job_id), ignore_errors=True)
     logger.info("job deleted job_id=%s", job_id)
     return jsonify({"status": "deleted"}), 200
@@ -1938,6 +1974,9 @@ def verification_config():
 def start_verification(job_id):
     if not os.path.exists(_job_meta_path(job_id)):
         return jsonify({"error": "job not found"}), 404
+    refused = _demo_refusal(job_id, "verification")
+    if refused:
+        return refused
     meta = _load_meta(job_id)
     if meta.get("workflow") != NETWORK_WORKFLOW:
         return jsonify({"error": "verification is only available for the mir-network workflow"}), 400
