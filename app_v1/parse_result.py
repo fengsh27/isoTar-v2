@@ -133,6 +133,8 @@ def build_enst_to_refseq_map(ref_db_path=None, genome="hg19"):
 
     Reads enst_refseq, which holds one row per real transcript pair as
     published by Ensembl BioMart, selected for the assembly matching `genome`.
+    TargetScan transcripts with no twin there resolve through their gene
+    instead (see _add_gene_fallback).
 
     Falls back to the legacy symbol join only when that table is absent. The
     join went ENST -> gene symbol -> every RefSeq sharing that symbol, so a
@@ -158,9 +160,63 @@ def build_enst_to_refseq_map(ref_db_path=None, genome="hg19"):
             "SELECT enst, refseq FROM enst_refseq WHERE build=?", (build,))
         for enst, refseq in cur.fetchall():
             mp.setdefault(enst.split(".")[0], set()).add(refseq.split(".")[0])
+        _add_gene_fallback(conn, build, mp)
     finally:
         conn.close()
     return mp
+
+
+# gene_mapping / ensembl_lookup species of each assembly that has a
+# targetscan_transcript block.
+_BUILD_SPECIES = {
+    "GRCh37": "hsa_hg19",
+    "GRCh38": "hsa_hg38",
+    "GRCm38": "mmu",
+    "Release6": "dme",
+}
+
+
+def _add_gene_fallback(conn, build, mp):
+    """Map TargetScan transcripts with no RefSeq twin through their gene.
+
+    A twin is the exact answer, but a quarter of the human transcripts
+    TargetScan scans have none: its representative transcript of a gene is
+    often an Ensembl model NCBI never mirrored (EZH2's ENST00000478654), so
+    every hit on it was dropped -- the gene simply vanished from TargetScan's
+    column. Such a transcript is mapped instead to its gene's RefSeq records,
+    minus any record whose own twin TargetScan scanned: that record already has
+    TargetScan's verdict, and a sibling transcript's site must not overrule it.
+    This is the gene-level resolution zebrafish and worm already get.
+
+    Needs targetscan_transcript (reference_mapping/build_targetscan_transcripts.py),
+    which lists every transcript in the dataset with its gene. Without it the
+    map stays twins-only.
+    """
+    species = _BUILD_SPECIES.get(build)
+    if species is None:
+        return
+    has_table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='targetscan_transcript'"
+    ).fetchone()
+    if has_table is None:
+        return
+    scanned = dict(conn.execute(
+        "SELECT transcript, gene FROM targetscan_transcript WHERE build=?", (build,)))
+    claimed = set()
+    for tx in scanned:
+        claimed.update(mp.get(tx, ()))
+    orphans = {tx: gene for tx, gene in scanned.items() if tx not in mp}
+    if not orphans:
+        return
+    gene_refseqs = {}
+    for gene, raw_id in conn.execute(
+            "SELECT ensembl_id, raw_id FROM ensembl_lookup WHERE species=? AND kind='gene'",
+            (species,)):
+        gene_refseqs.setdefault(gene, set()).add(raw_id.split(".")[0])
+    for tx, gene in orphans.items():
+        refseqs = gene_refseqs.get(gene, set()) - claimed
+        if refseqs:
+            mp[tx] = refseqs
 
 
 def _legacy_symbol_join(conn):

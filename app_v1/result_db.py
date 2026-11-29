@@ -32,7 +32,11 @@ PREDICTIONS_CSV = "predictions.csv"
 #      that was actually run, so WT and variants can be told apart
 #   3: gene_info.ensembl_gene / ensembl_transcript, so the UI can show Ensembl
 #      ids (and, for lncRNA, the gene symbol) instead of the raw target id
-SCHEMA_VERSION = 3
+#   4: same tables; TargetScan transcripts with no RefSeq twin now resolve
+#      through their gene (parse_result._add_gene_fallback), so every cached
+#      index -- network.db included -- is rebuilt to pick up the hits that
+#      were dropped before
+SCHEMA_VERSION = 4
 
 # Path to the reference mapping database (gene_id -> gene_label/gene_name/Ensembl)
 REFERENCE_MAPPING_DB = os.environ.get(
@@ -176,7 +180,7 @@ def collect_gene_edges(output_dir, enst_to_refseq, targets=None, genome="hg38"):
 def write_db(output_dir, db_path, sequence_rows, edges, gene_info, csv_name=None):
     """Write a fresh per-sequence result database (and optionally its CSV).
 
-    Schema (SCHEMA_VERSION 3):
+    Schema (SCHEMA_VERSION 3 and 4):
         sequences(sequence PK, base_id, header, label, variant, is_variant, seq)
         gene_tools(sequence, gene_id, tool, PRIMARY KEY (sequence, gene_id, tool))
         gene_info(gene_id PK, gene_label, gene_name, ensembl_gene, ensembl_transcript)

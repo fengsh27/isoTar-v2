@@ -64,7 +64,7 @@ def planned_indexes(output_dir, workflow):
             plan.append(_spec("lncrna/lncrna_result.db", lncrna_dir,
                               LNCRNA_DB_FILENAME, "ensure_lncrna_db", True))
         plan.append(_spec("network.db", output_dir, NETWORK_DB_FILENAME,
-                          "ensure_network_db", False))
+                          "ensure_network_db", True))
         return plan
     return [_spec("result.db", output_dir, DB_FILENAME, "ensure_db", True)]
 

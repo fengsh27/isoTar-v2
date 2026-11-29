@@ -134,11 +134,15 @@ class ReportingTest(_StubbedBuilders):
         self.assertEqual(logger.records,
                          [("info", "result index current job_id=j1 index=result.db")])
 
-    def test_network_db_is_current_whenever_it_exists(self):
+    def test_network_db_is_versioned_like_the_result_dbs(self):
+        # network.db caches the gene edges, so it goes stale with them
+        # (schema 4: TargetScan's gene fallback).
         spec = ri.planned_indexes(self.tmp, "mir-network")[-1]
         self.assertEqual(spec["name"], "network.db")
         self.assertFalse(ri.is_current(spec))
         open(os.path.join(self.tmp, "network.db"), "w").close()
+        self.assertFalse(ri.is_current(spec))
+        _write_current_db(os.path.join(self.tmp, "network.db"))
         self.assertTrue(ri.is_current(spec))
 
     def test_a_failing_index_is_reported_and_does_not_stop_the_others(self):

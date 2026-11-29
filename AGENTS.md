@@ -89,6 +89,15 @@
   Specc1l), so `Release6` reported mouse genes as fly TargetScan targets;
   `reference_mapping/clean_enst_refseq.py` removed those 5,026 rows (organism
   decided by NCBI gene2ensembl and `gene_mapping`, never by Ensembl).
+  `enst_refseq` is exact twins only, and a quarter of the human transcripts
+  TargetScan scans have none (its representative transcript is often an
+  Ensembl model RefSeq never mirrored; EZH2's is ENST00000478654), so their
+  hits used to vanish. `targetscan_transcript (build, transcript, gene)` (from
+  TargetScan's `Gene_info.txt`, `reference_mapping/build_targetscan_transcripts.py`;
+  GRCh37/GRCh38/GRCm38/Release6) lets `parse_result._add_gene_fallback` map a
+  twinless transcript to its gene's RefSeq records, minus those whose own
+  twin TargetScan scanned (they already carry its verdict). Do not widen
+  twins themselves: the old symbol join did, and inflated TargetScan ~4.8x.
 - `gene_mapping` in `app_v1/reference_mapping.db`: one row per protein-coding
   RefSeq record (NM_ and XM_) of each 3' UTR reference, `UNIQUE (species,
   raw_id)`; columns `species` (`hsa_hg38`, `hsa_hg19`, `mmu`, ... = the job's
@@ -116,7 +125,9 @@
   `job.json` as `reference_mapping_version`.
 - To update it: `reference_mapping/refresh_gene_mapping.py` (replaces only
   `gene_mapping`, from `reference_mapping/refseq_mapping/*.tsv.gz`; sources in
-  `refseq_mapping/SOURCES.txt`), then `clean_enst_refseq.py`. Never
+  `refseq_mapping/SOURCES.txt`), then `clean_enst_refseq.py`, then
+  `build_targetscan_transcripts.py` (it checks its rows against
+  `enst_refseq`). Never
   `build_db.py`: it recreates the DB from scratch and drops `enst_refseq`.
   Result DBs cache gene labels, so rebuild them afterwards (bump
   `result_db.SCHEMA_VERSION`, run `python3.6 -m app_v1.result_indexes`).
@@ -158,7 +169,9 @@
   never merged, so `query_genes()` defaults to the WT view and
   `compare_genes()` classifies targets as shared/gained/lost/changed. The
   schema is stamped in `PRAGMA user_version` (`result_db.SCHEMA_VERSION`,
-  now 3); an older cached file is rebuilt from the raw tool output on next
+  now 4 -- same tables as 3, bumped so every job re-parses TargetScan with
+  the gene fallback; `network.db` carries the same version, since it caches
+  the gene edges); an older cached file is rebuilt from the raw tool output on next
   access, and one that cannot be rebuilt still reads, with null Ensembl ids.
 - `gene_info` (schema 3) carries `ensembl_gene` / `ensembl_transcript` per
   target, and they are in every `/result` row and both CSVs. Gene pool: from
