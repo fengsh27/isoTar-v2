@@ -11,9 +11,18 @@
 #   miR-Target   hsa-let-7a-5p, six tools, A-to-I edit in the seed (3:A|G);
 #                genome-wide, so expect one to a few hours (RNAhybrid).
 #   miR-LncRNA   hsa-miR-101-3p, five tools, 6:U|A; genome-wide (~3-4 h).
-#   miR-Network  hsa-miR-101-3p with published ceRNA axes (MALAT1/MCL1,
-#                NEAT1/RAC1), the canonical target EZH2 and GAPDH as a negative
-#                control; restrict_to_pairs, so a few minutes.
+#   miR-Network  hsa-miR-101-3p on nine pairs: documented miR-101 targets
+#                (STMN1, PTGS2, ATG4D, FOS, MYCN, EZH2, MCL1, RAC1) with
+#                well-known lncRNAs, each on the transcript the genome-wide
+#                lncRNA run supports best (two tools): MALAT1 ENST00000610851,
+#                XIST ENST00000650366, KCNQ1OT1 ENST00000597346, SNHG1
+#                ENST00000656268, SNHG14 ENST00000546682; NEAT1 ENST00000501122
+#                has one. GAPDH is the negative control and stays unbridged.
+#                Eight pairs bridge, WT scores 0.18-0.45; the seed variant
+#                loses most of them and gains RAC1. restrict_to_pairs: minutes.
+#                (The first choice -- MALAT1 ENST00000534336, NEAT1
+#                ENST00000499732 -- bridged only MCL1: those transcripts get at
+#                most one tool.)
 # Both miRNAs have several precursors with the same mature sequence, so the
 # variant builder needs an explicit one; the canonical -1 locus is pinned.
 # A modification whose base does not match the catalog is rejected at
@@ -59,12 +68,15 @@ NETWORK_BODY='{
   "variants": {"hsa-miR-101-3p": [{"modifications": ["6:U|A"]}]},
   "restrict_to_pairs": true,
   "pairs": [
-    {"gene": "MCL1",  "lncrna": "ENST00000534336"},
-    {"gene": "RAC1",  "lncrna": "ENST00000499732"},
-    {"gene": "EZH2",  "lncrna": "ENST00000499732"},
-    {"gene": "EZH2",  "lncrna": "ENST00000521399"},
-    {"gene": "ZEB1",  "lncrna": "ENST00000434839"},
-    {"gene": "GAPDH", "lncrna": "ENST00000534336"}
+    {"gene": "STMN1", "lncrna": "ENST00000610851"},
+    {"gene": "PTGS2", "lncrna": "ENST00000650366"},
+    {"gene": "ATG4D", "lncrna": "ENST00000597346"},
+    {"gene": "FOS",   "lncrna": "ENST00000656268"},
+    {"gene": "MYCN",  "lncrna": "ENST00000546682"},
+    {"gene": "EZH2",  "lncrna": "ENST00000650366"},
+    {"gene": "MCL1",  "lncrna": "ENST00000610851"},
+    {"gene": "RAC1",  "lncrna": "ENST00000501122"},
+    {"gene": "GAPDH", "lncrna": "ENST00000610851"}
   ]
 }'
 
