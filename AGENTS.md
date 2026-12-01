@@ -189,6 +189,16 @@
   schema 3 an lncRNA's `gene_label` was its transcript id. The frontend shows
   label + Ensembl ids and hides the RefSeq `gene_id` (kept in the CSV).
 
+- Runtime estimate (`app_v1/runtime_estimate.py`, `POST /api/v1/jobs/estimate`):
+  tools run sequentially (total = sum), each split across cores
+  (t ~ cores**-0.8), per mirna.fa record (WT + variants), and a target filter
+  (`targets` / `restrict_to_pairs`+`pairs`) makes everything seconds except
+  TargetScan (scans its own dataset regardless). Per-tool seconds are the
+  median per-sequence, per-REF_CORES timing from finished jobs' progress.json
+  (`History`, keyed by genome/pool/filtered/tool, >= 2 samples, cached 10 min
+  per BASE_DIR), else `DEFAULT_SECONDS` (testers' genome-wide hg38 runs on 3
+  cores). Rough by design; queue wait excluded.
+
 ## Literature Verification (app_v1/verification/)
 - Checks a succeeded `mir-network` job's triplets (pair x bridge miRNA) against
   PubMed: three evidence tiers per arm (tissue cancer terms / any cancer / bare

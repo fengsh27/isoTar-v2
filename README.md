@@ -388,6 +388,47 @@ Response `202`:
 
 ---
 
+### Estimate a job's runtime
+
+```
+POST /api/v1/jobs/estimate
+```
+
+Takes the fields of a job submission (`workflow`, `genome`, `tools`, `cores`,
+`modifications` / `shift` or `mirna_ids` / `variants`, `targets` or
+`target_count`, `pairs` and `restrict_to_pairs`) and returns a rough compute
+time, so the wizard can show it next to the selected tools and suggest a target
+filter when it is long:
+
+```json
+{
+  "workflow": "mir-target", "genome": "hg38", "cores": 3, "sequences": 2,
+  "filtered": false,
+  "tools": [
+    {"tool": "RNAhybrid", "pool": "gene", "seconds": 21600, "basis": "history", "history_jobs": 14},
+    {"tool": "Targetscan", "pool": "gene", "seconds": 360, "basis": "defaults", "history_jobs": 0}
+  ],
+  "total_seconds": 21960,
+  "basis": "mixed"
+}
+```
+
+The model (`app_v1/runtime_estimate.py`) follows how a job runs: tools run
+one after another, so the total is their sum; each tool is split across the
+job's cores, so it shrinks sublinearly with `cores`; every record in
+`mirna.fa` (wild type plus variants, `sequences`) is predicted separately, so
+time grows linearly with them; a target filter (`targets`, or
+`restrict_to_pairs` with `pairs` for a network job) makes every tool finish in
+seconds except TargetScan, which scans its own dataset regardless; a network
+job covers both pools. Per-tool seconds come from the median per-sequence,
+per-core timing of the newest finished jobs with the same genome, pool and
+filter state (`basis: "history"`, at least two samples, refreshed every ten
+minutes), else from built-in defaults taken from the testers' genome-wide hg38
+jobs (`"defaults"`). Queue wait is not included. Unknown tool names are
+skipped; a bad `workflow`, `tools` or `cores` is a 400.
+
+---
+
 ### Get job status
 
 ```
