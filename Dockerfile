@@ -19,6 +19,13 @@ LABEL org.opencontainers.image.version="${VERSION}" \
 ADD tools /opt/
 COPY v2/*.py /opt/v2/
 COPY v2/opt/reference_files /opt/reference_files
+# The 3' UTR references and TargetScan datasets are git-ignored, so they are
+# copied from the build machine's disk with its file modes. Apptainer (e.g. on
+# OSC) runs the image as a normal user, not root, so they must be readable by
+# everyone. Images up to 0.3.41 shipped them root-only. Fail here rather than
+# ship that again; a RUN chmod would copy ~8 GB into a new layer.
+RUN bad=$(find /opt/reference_files /opt/TargetScan ! -perm -o=r | head -5); \
+	[ -z "$bad" ] || { echo "Not readable by everyone (fix the checkout: chmod -R a+rX v2/opt/reference_files tools/TargetScan/Datasets):"; echo "$bad"; exit 1; }
 # Per-species miRNA metadata: the human file is named without a prefix
 # (mature_pre_mirna_ext.json); every other species ships as
 # <species>_mature_pre_mirna_ext.json (e.g. mmu_, dre_, cel_, ...).

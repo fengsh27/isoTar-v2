@@ -1,0 +1,13 @@
+Bootstrap: docker
+From: frankfeng78/isotar-v2:0.3.41
+
+%post
+    # In images up to 0.3.41 the 3' UTR references and the TargetScan datasets
+    # are readable by root only. Docker runs the server as root, but Apptainer
+    # runs as you, so without this every prediction fails with
+    # "Permission denied: /opt/reference_files/...". Images released after
+    # 0.3.41 are fixed and need no .def file: apptainer pull them directly.
+    chmod -R a+rX /opt/reference_files /opt/TargetScan
+
+%runscript
+    exec bash "$@"
