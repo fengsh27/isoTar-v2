@@ -24,6 +24,7 @@ from app_v1.result_db import (
 )
 from app_v1.lncrna_results import ensure_lncrna_db
 from app_v1.demo_jobs import demo_jobs as _demo_jobs, is_demo_job
+from app_v1 import runtime_estimate
 from app_v1.result_indexes import build_result_indexes
 from app_v1.network_results import (
     build_network,
@@ -1317,6 +1318,42 @@ def _demo_refusal(job_id, action):
         "action": action,
         "hint": "Run the same analysis as your own job to change it.",
     }), 409
+
+
+@app.route("/api/v1/jobs/estimate", methods=["POST"])
+def estimate_job_runtime():
+    """Rough compute-time estimate for a job described like a submission
+    (workflow, genome, tools, cores, modifications/shift or variants, targets,
+    restrict_to_pairs). Seconds per tool and in total, from finished jobs'
+    timings when the server has them, else built-in defaults; see
+    app_v1/runtime_estimate.py. Queue wait is not included."""
+    data = request.get_json(force=True, silent=True) or {}
+    workflow = data.get("workflow") or "mir-target"
+    if workflow not in runtime_estimate.WORKFLOW_POOLS:
+        return jsonify({"error": "unknown workflow", "workflow": workflow}), 400
+    tools = data.get("tools")
+    if not isinstance(tools, list) or not tools or \
+            not all(isinstance(t, str) and t for t in tools):
+        return jsonify({"error": "tools must be a non-empty list of tool names"}), 400
+    cores, cores_err = validate_cores(data.get("cores"))
+    if cores_err:
+        return jsonify({"error": cores_err}), 400
+    genome = data.get("genome") or "hg38"
+    if workflow == NETWORK_WORKFLOW:
+        restrict = data.get("restrict_to_pairs")
+        if restrict is None:
+            restrict = NETWORK_RESTRICT_TO_PAIRS_DEFAULT
+        filtered = bool(restrict) and bool(data.get("pairs"))
+    else:
+        targets = data.get("targets")
+        filtered = bool(targets) if isinstance(targets, list) else bool(data.get("target_count"))
+    sequences = runtime_estimate.count_sequences(data)
+    out = runtime_estimate.estimate(
+        workflow, genome, list(dict.fromkeys(tools)), cores, sequences, filtered,
+        history=runtime_estimate.history_for(BASE_DIR))
+    resp = jsonify(out)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @app.route("/api/v1/jobs/demo", methods=["GET"])
