@@ -10,6 +10,7 @@ v2/opt/tools/
 v2/opt/.DS_Store
 
 # Local environment with secrets (copy of .env.template). Never commit.
+*.env
 .env
 .env.*
 !.env.template
