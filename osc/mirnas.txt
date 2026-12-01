@@ -1,0 +1,6 @@
+# One miRNA per line. Lines starting with # are ignored.
+# A custom miRNA: a name, then its mature sequence (17-30 nt).
+hsa-let-7a-5p
+hsa-miR-21-5p
+hsa-miR-155-5p
+# my_edited_mir   UGAGGUAGUAGGUUGUGUGGUU
