@@ -6,6 +6,11 @@ to a `frankfeng78/isotar-v2` Docker image tag and a `vX.Y.Z` git tag.
 
 New releases are cut with `scripts/release.sh <major|minor|patch>`.
 
+## 0.3.41 - 2026-12-01
+
+- feat(api): estimate a job's runtime before submission
+- feat(targets): accept lncRNA gene symbols in miR-LncRNA targets
+
 ## 0.3.40 - 2026-11-29
 
 - chore(demo): ship the demo-job submitter in the image
