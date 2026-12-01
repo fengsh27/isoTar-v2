@@ -51,6 +51,13 @@
   `app_v1/lncrna_reference.db` (committed) is built from them by
   `reference_mapping/build_lncrna_db.py`: `lncrna_reference` (transcript ->
   gene) and `lncrna_gene` (gene -> symbol, description; hg19 borrows hg38's).
+  `validate_lncrna_targets` accepts transcript ids, gene ids and gene symbols
+  (case-insensitive via `lncrna_gene`; a symbol naming several genes selects
+  all) and returns `resolved`, the ids written to `targets.txt`: symbols become
+  their gene ids, which `filter_lncrna_fasta` already matches per header. Each
+  result carries `matched_by` (`transcript`|`gene`|`symbol`), `genes`,
+  `symbol`, `transcript_count`, `reason`; the job records them as
+  `target_resolution`. Only ~7,000 of 36,000 hg38 lncRNA genes have a symbol.
 - miRNA metadata: `/opt/resources/` (`ISOTAR_RESOURCES_DIR`). Human is the
   un-prefixed `mature_pre_mirna_ext.json`; other species are
   `<code>_mature_pre_mirna_ext.json`, resolved at runtime from the miRBase

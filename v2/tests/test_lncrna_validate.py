@@ -352,5 +352,172 @@ class ValidateEndpointTests(unittest.TestCase):
         self.assertEqual(self._post({"target_type": "lncrna", "targets": "ENST1"}).status_code, 400)
 
 
+def _add_lncrna_gene_table(path, rows):
+    """rows: iterable of (species, gene, symbol, description)."""
+    conn = sqlite3.connect(path)
+    try:
+        c = conn.cursor()
+        c.execute("CREATE TABLE lncrna_gene "
+                  "(species TEXT NOT NULL, gene TEXT NOT NULL, symbol TEXT, description TEXT)")
+        c.executemany("INSERT INTO lncrna_gene VALUES (?,?,?,?)", list(rows))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+class ValidateLncrnaSymbolTests(unittest.TestCase):
+    """Gene symbols in the lncRNA target box: resolved through lncrna_gene to
+    the gene id(s), which the FASTA filter already understands."""
+
+    def setUp(self):
+        fd, self.db = tempfile.mkstemp(suffix=".db", prefix="lnc_ref_")
+        os.close(fd)
+        _make_lncrna_db(self.db, [
+            ("hsa_hg38", "ENST00000534336", "ENSG00000251562"),   # MALAT1 x3
+            ("hsa_hg38", "ENST00000619449", "ENSG00000251562"),
+            ("hsa_hg38", "ENST00000710927", "ENSG00000251562"),
+            ("hsa_hg38", "ENST00000499732", "ENSG00000245532"),   # NEAT1 x1
+            ("hsa_hg38", "ENST00000900001", "ENSG00000900001"),   # DUPSYM, two genes
+            ("hsa_hg38", "ENST00000900002", "ENSG00000900002"),
+            ("hsa_hg38", "ENST00000900003", "ENSG00000900002"),
+            ("hsa_hg38", "ENST00000800001", "ENSG00000800001"),   # unnamed gene
+            ("mmu", "ENSMUST00000172812", "ENSMUSG00000092341"),  # Malat1
+        ])
+        _add_lncrna_gene_table(self.db, [
+            ("hsa_hg38", "ENSG00000251562", "MALAT1", "metastasis associated ..."),
+            ("hsa_hg38", "ENSG00000245532", "NEAT1", "nuclear paraspeckle ..."),
+            ("hsa_hg38", "ENSG00000900001", "DUPSYM", ""),
+            ("hsa_hg38", "ENSG00000900002", "DUPSYM", ""),
+            ("hsa_hg38", "ENSG00000800001", "", ""),
+            ("mmu", "ENSMUSG00000092341", "Malat1", ""),
+        ])
+
+    def tearDown(self):
+        os.remove(self.db)
+
+    def _run(self, targets, genome="hg38"):
+        return validate_lncrna_targets(targets, genome, db_path=self.db)
+
+    def test_symbol_resolves_to_gene_with_transcript_count(self):
+        out = self._run(["MALAT1"])
+        r = out["results"][0]
+        self.assertTrue(r["valid"])
+        self.assertEqual(r["matched_by"], "symbol")
+        self.assertEqual(r["genes"], ["ENSG00000251562"])
+        self.assertEqual(r["symbol"], "MALAT1")
+        self.assertEqual(r["transcript_count"], 3)
+        self.assertIsNone(r["reason"])
+        self.assertEqual(out["resolved"], ["ENSG00000251562"])
+
+    def test_symbol_is_case_insensitive_and_species_scoped(self):
+        for tok in ("malat1", "Malat1", " MALAT1 "):
+            r = self._run([tok])["results"][0]
+            self.assertEqual((r["valid"], r["genes"]), (True, ["ENSG00000251562"]), tok)
+        r = self._run(["MALAT1"], genome="mmu")["results"][0]
+        self.assertEqual(r["genes"], ["ENSMUSG00000092341"])
+        self.assertEqual(r["symbol"], "Malat1")
+        self.assertFalse(self._run(["NEAT1"], genome="mmu")["results"][0]["valid"])
+
+    def test_symbol_naming_two_genes_selects_both(self):
+        out = self._run(["dupsym"])
+        r = out["results"][0]
+        self.assertEqual(r["matched_by"], "symbol")
+        self.assertEqual(r["genes"], ["ENSG00000900001", "ENSG00000900002"])
+        self.assertEqual(r["transcript_count"], 3)
+        self.assertEqual(out["resolved"], ["ENSG00000900001", "ENSG00000900002"])
+
+    def test_ids_still_win_and_carry_symbol_and_counts(self):
+        out = self._run(["ENST00000534336.2", "ENSG00000245532", "ENSG00000800001"])
+        tx, gene, unnamed = out["results"]
+        self.assertEqual((tx["matched_by"], tx["genes"], tx["symbol"], tx["transcript_count"]),
+                         ("transcript", ["ENSG00000251562"], "MALAT1", 1))
+        self.assertEqual((gene["matched_by"], gene["symbol"], gene["transcript_count"]),
+                         ("gene", "NEAT1", 1))
+        self.assertEqual((unnamed["matched_by"], unnamed["symbol"], unnamed["transcript_count"]),
+                         ("gene", None, 1))
+        self.assertEqual(out["resolved"],
+                         ["ENSG00000245532", "ENSG00000800001", "ENST00000534336"])
+
+    def test_unknown_symbol_has_reason_and_nothing_resolved(self):
+        out = self._run(["HOTAIR", ""])
+        r = out["results"][0]
+        self.assertFalse(r["valid"])
+        self.assertEqual((r["matched_by"], r["genes"], r["transcript_count"]), (None, [], 0))
+        self.assertIn("gene symbol", r["reason"])
+        self.assertEqual(out["invalid"], ["HOTAIR", ""])
+        self.assertEqual(out["resolved"], [])
+
+    def test_mixed_input_dedups_resolved_ids(self):
+        # Symbol and gene id of the same gene plus one of its transcripts.
+        out = self._run(["MALAT1", "ENSG00000251562", "ENST00000534336"])
+        self.assertEqual(out["valid_count"], 3)
+        self.assertEqual(out["resolved"], ["ENSG00000251562", "ENST00000534336"])
+
+    def test_database_without_lncrna_gene_table(self):
+        fd, db = tempfile.mkstemp(suffix=".db", prefix="lnc_old_")
+        os.close(fd)
+        try:
+            _make_lncrna_db(db, [("hsa_hg38", "ENST00000534336", "ENSG00000251562")])
+            out = validate_lncrna_targets(["MALAT1", "ENST00000534336"], "hg38", db_path=db)
+            self.assertFalse(out["results"][0]["valid"])
+            self.assertTrue(out["results"][1]["valid"])
+            self.assertIsNone(out["results"][1]["symbol"])
+        finally:
+            os.remove(db)
+
+
+@unittest.skipUnless(_HAVE_APP, "flask app deps not available (run in backend container)")
+class LncrnaSymbolSubmissionTests(unittest.TestCase):
+    """A mir-lncrna job submitted with a gene symbol filters on the gene id and
+    records how each target resolved. Runs against the committed
+    lncrna_reference.db (MALAT1 is ENSG00000251562 on hg38)."""
+
+    def setUp(self):
+        self._tmp = tempfile.mkdtemp(prefix="isotar_test_jobs_")
+        self._orig_base_dir = app_module.BASE_DIR
+        app_module.BASE_DIR = self._tmp
+        self.client = app_module.app.test_client()
+        # The reference mapping db may be a Git LFS pointer in a dev checkout.
+        self._patch = mock.patch.object(app_module, "reference_mapping_version",
+                                        return_value="test")
+        self._patch.start()
+
+    def tearDown(self):
+        self._patch.stop()
+        app_module.BASE_DIR = self._orig_base_dir
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def _post(self, targets):
+        return self.client.post("/api/v1/jobs", json={
+            "workflow": "mir-lncrna", "mirna_id": "hsa-miR-21-5p", "tools": ["miRanda"],
+            "genome": "hg38", "cores": 1, "targets": targets})
+
+    def test_symbol_written_as_gene_id_and_recorded(self):
+        fake = types.SimpleNamespace(id="task-lnc-sym")
+        with mock.patch.object(app_module.run_job, "delay", return_value=fake):
+            resp = self._post(["malat1", "ENST00000534336"])
+        self.assertEqual(resp.status_code, 202, resp.get_json())
+        job_id = resp.get_json()["job_id"]
+        with open(os.path.join(self._tmp, job_id, "targets.txt")) as f:
+            written = sorted(line.strip() for line in f if line.strip())
+        self.assertEqual(written, ["ENSG00000251562", "ENST00000534336"])
+        with open(os.path.join(self._tmp, job_id, "job.json")) as f:
+            meta = json.load(f)
+        self.assertEqual(meta["targets"], ["malat1", "ENST00000534336"])
+        sym = meta["target_resolution"][0]
+        self.assertEqual((sym["target"], sym["matched_by"], sym["genes"], sym["symbol"]),
+                         ("malat1", "symbol", ["ENSG00000251562"], "MALAT1"))
+        self.assertGreater(sym["transcript_count"], 1)
+
+    def test_unknown_symbol_rejects_with_reason(self):
+        with mock.patch.object(app_module.run_job, "delay") as delay:
+            resp = self._post(["MALAT1", "NOTALNCRNA"])
+        self.assertEqual(resp.status_code, 400)
+        body = resp.get_json()
+        self.assertEqual(body["unresolved"], ["NOTALNCRNA"])
+        self.assertIn("gene symbol", body["reasons"]["NOTALNCRNA"])
+        delay.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
