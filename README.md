@@ -293,7 +293,12 @@ whole job if any target is unresolved).
 | Ensembl / FlyBase transcript id (version optional), WormBase transcript name | `ENST00000269305.9`, `FBtr0070071`, `2L52.1a.1` | Only its exact RefSeq twin; a transcript without one is invalid, with a reason suggesting its gene |
 | RefSeq accession | `NM_000546` | Itself. Kept for API clients and the network pairs box; the website's miR-Target "Select Target" offers symbols and Ensembl ids only |
 
-`lncrna` checks Ensembl / FlyBase / WormBase lncRNA transcript and gene IDs.
+`lncrna` checks Ensembl / FlyBase / WormBase lncRNA transcript and gene IDs
+(version optional) and lncRNA gene symbols (case-insensitive, from the
+`lncrna_gene` table: the symbols Ensembl carries in its ncRNA FASTA headers,
+about 7,000 of the 36,000 hg38 lncRNA genes and every mouse one). A gene id or
+symbol selects every transcript of the gene; a symbol naming several genes
+(alternate-locus copies) selects all of them.
 
 ```json
 {
@@ -316,9 +321,22 @@ For `gene` targets `matched_by` is `symbol`, `ensembl_gene`,
 `ensembl_transcript`, `accession`, or `null` when the target did not resolve;
 `refseq_count` is how many RefSeq records it selects (TP53: 25, BRCA1: 368 —
 NCBI's clinical transcript series) and `reason` why an invalid target failed.
-For `lncrna` targets `matched_by` is `transcript` or `gene`. On a database
-without `ensembl_lookup` (`mapping_source.schema` < 2) Ensembl ids are invalid
-with a reason saying so.
+On a database without `ensembl_lookup` (`mapping_source.schema` < 2) Ensembl
+ids are invalid with a reason saying so.
+
+For `lncrna` targets each result is `{target, valid, matched_by, genes, symbol,
+transcript_count, reason}`: `matched_by` is `transcript`, `gene`, `symbol` or
+`null`; `genes` lists the gene id(s) the token names; `symbol` is the gene's
+symbol when known; `transcript_count` is how many transcripts the token selects
+(1 for a transcript id); `reason` explains an invalid token. The response also
+carries `resolved`, the ids the job would filter on (transcript and gene ids as
+normalised, symbols replaced by their gene ids). Example:
+
+```json
+{ "target": "MALAT1", "valid": true, "matched_by": "symbol",
+  "genes": ["ENSG00000251562"], "symbol": "MALAT1", "transcript_count": 73,
+  "reason": null }
+```
 
 ---
 
@@ -346,7 +364,7 @@ Common fields:
 | `modifications` | string[] | no | Nucleotide substitutions, `"<pos>:<from>\|<to>"` — e.g. `"8:A\|G"` (1-based, counted on the mature sequence, or on the shifted one when `shift` is also given). `<from>` must be the base at that position: a variant that cannot be built (mismatched base, or outside 17–30 nt) is rejected with HTTP 400 giving the reason, for `variants` in network jobs too |
 | `shift` | string | no | Re-cut from the precursor, `"left\|right"` — e.g. `"-2\|-3"` |
 | `pre_id` | string | no | Precursor miRNA ID, for miRNAs with several precursors |
-| `targets` | string[] | no | Restrict prediction to these targets. Gene symbols, Ensembl gene / transcript ids and RefSeq accessions resolve to RefSeq exactly as in [Validate targets](#validate-targets); lncRNA IDs are normalised. Any unresolved target rejects the job with HTTP 400 listing `unresolved` and a `reasons` entry per target. The job records `target_resolution` (`[{target, matched_by, symbol, refseq_count}]`) |
+| `targets` | string[] | no | Restrict prediction to these targets. Gene symbols, Ensembl gene / transcript ids and RefSeq accessions resolve to RefSeq exactly as in [Validate targets](#validate-targets); lncRNA transcript ids, gene ids and gene symbols resolve to transcript/gene ids the same way. Any unresolved target rejects the job with HTTP 400 listing `unresolved` and a `reasons` entry per target. The job records `target_resolution` (`[{target, matched_by, symbol, refseq_count}]` for genes, `[{target, matched_by, genes, symbol, transcript_count}]` for lncRNAs) |
 
 **`mir-network`** — a list of miRNAs across both pools:
 

@@ -40,10 +40,7 @@ from app_v1.target_resolver import (
     resolve_targets as _resolve_targets,
     validate_gene_targets as _validate_gene_targets,
 )
-from app_v1.lncrna_reference import (
-    validate_lncrna_targets as _validate_lncrna_targets,
-    normalize_lncrna_id as _normalize_lncrna_id,
-)
+from app_v1.lncrna_reference import validate_lncrna_targets as _validate_lncrna_targets
 from app_v1 import enrichment_status as enrichment_state
 from app_v1.variant_check import requested_variants, variant_warnings
 from app_v1.targetscan_check import targetscan_warnings
@@ -1235,11 +1232,20 @@ def submit_job():
                 return jsonify({
                     "error": "unresolved targets",
                     "unresolved": vres["invalid"],
-                    "hint": "lncRNA transcript/gene ids not found for species {}".format(
-                        vres["species"]),
+                    "reasons": {r["target"]: r["reason"]
+                                for r in vres["results"] if not r["valid"]},
+                    "hint": "lncRNA transcript ids, gene ids or gene symbols not found "
+                            "for species {}".format(vres["species"]),
                 }), 400
-            target_tokens = sorted({n for n in
-                                    (_normalize_lncrna_id(t) for t in targets) if n})
+            # Transcript/gene ids as normalized, symbols replaced by their gene
+            # ids: filter_lncrna_fasta keeps a record when its transcript OR
+            # gene is listed, so a gene id selects every transcript.
+            target_tokens = vres["resolved"]
+            target_resolution = [
+                {"target": r["target"], "matched_by": r["matched_by"],
+                 "genes": r["genes"], "symbol": r["symbol"],
+                 "transcript_count": r["transcript_count"]}
+                for r in vres["results"]]
         else:
             target_details = []
             accessions, unresolved = _resolve_targets(targets, genome, details=target_details)
