@@ -6,6 +6,12 @@ to a `frankfeng78/isotar-v2` Docker image tag and a `vX.Y.Z` git tag.
 
 New releases are cut with `scripts/release.sh <major|minor|patch>`.
 
+## 0.3.42 - 2026-12-01
+
+- docs: add OSC batch-run kit for miR-Target predictions
+- fix(docker): fail the build when reference data is not world-readable
+- update .gitignore
+
 ## 0.3.41 - 2026-12-01
 
 - feat(api): estimate a job's runtime before submission
