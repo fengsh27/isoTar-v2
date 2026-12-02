@@ -167,6 +167,21 @@ verifications cost nothing.
 
 `.env.template` lists every other variable the server reads, with its default.
 
+## Demo jobs (optional)
+
+A fresh installation has no demo jobs, so the home page shows no "View demo
+results" menu. To offer them, submit the ready-made set from inside the
+backend container, let the jobs finish, then register them:
+
+```bash
+docker compose exec -e ISOTAR_CONTAINER=isotar-v2-backend backend bash /opt/scripts/submit_demo_jobs.sh
+docker compose exec -w / backend python3.6 -m app_v1.demo_jobs mark <job_id>   # one per workflow
+```
+
+The script prints the follow-up commands (enrichment, verification, marking).
+`python3.6 -m app_v1.demo_jobs unmark <workflow>` removes one again. Details
+are in the [Demo jobs section of the README](README.md#demo-jobs).
+
 ## Upgrading
 
 New versions are announced in [CHANGELOG.md](CHANGELOG.md). To upgrade an

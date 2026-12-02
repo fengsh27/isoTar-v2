@@ -52,7 +52,7 @@ only. The web server runs as root, but Apptainer runs as you, so a plain pull fa
 with `Permission denied: /opt/reference_files/...`. The `.def` file makes them
 readable.
 
-Images released after 0.3.41 have this fixed and can be pulled as they are (same
+Images 0.3.42 and later have this fixed and can be pulled as they are (same
 `sinteractive` and `export` lines as above; replace `<version>`):
 
 ```bash

@@ -163,6 +163,11 @@
   it return 409 via `_demo_refusal` (shared by every visitor; enrichment and
   verification write into the job dir). Run enrichment and verification once
   before marking. The registry is per server, never hard-coded in the frontend.
+- Enrichment (`POST …/enrichment`) is a Celery task on its own queue
+  (`ISOTAR_ENRICHMENT_QUEUE`, worker `app_v1_enrichment_worker`), so it never
+  holds the single API worker or waits behind prediction jobs; its state is
+  `enrichment_status.json` in the job dir (`app_v1/enrichment_status.py`), and
+  the frontend polls `GET …/enrichment`.
 - Results are indexed by the worker: `run_job`'s last step (`indexing`,
   `app_v1/result_indexes.py`) builds and caches `result.db` (gene pool) /
   `lncrna_result.db` (lncRNA pool) / `network.db` in the output directory,
