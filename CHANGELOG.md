@@ -6,6 +6,12 @@ to a `frankfeng78/isotar-v2` Docker image tag and a `vX.Y.Z` git tag.
 
 New releases are cut with `scripts/release.sh <major|minor|patch>`.
 
+## 0.3.43 - 2026-12-02
+
+- chore(demo): network demo pairs carry the frontend's example correlations
+- docs: bring README, CLAUDE/AGENTS, INSTALL and the OSC guide in line with the code
+- chore(deploy): pin images to backend 0.3.42 and frontend 0.2.23
+
 ## 0.3.42 - 2026-12-01
 
 - docs: add OSC batch-run kit for miR-Target predictions
