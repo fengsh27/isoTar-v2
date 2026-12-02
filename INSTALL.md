@@ -89,7 +89,7 @@ docker run -d --name isotar \
   -p 8080:8080 \
   -e ISOTAR_DEFAULT_CORES=16 -e ISOTAR_MAX_CORES_PER_JOB=16 -e ISOTAR_MAX_CONCURRENT_JOBS=2 \
   -v "$PWD/isotar-data":/opt/out \
-  frankfeng78/isotar-v2:0.3.35
+  frankfeng78/isotar-v2:0.3.42
 ```
 
 A complete run from the shell:
