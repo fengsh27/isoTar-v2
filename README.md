@@ -28,7 +28,9 @@ app_v1 (Flask + Celery)
               ├── python3.6   mirna_predicting.py  (all tools except miRmap)
               └── python3.11  mirna_predicting.py  (miRmap 2 only)
 
-Supervisor manages: nginx, rabbitmq, gunicorn (legacy), app_v1 gunicorn, celery worker
+Supervisor manages: nginx, rabbitmq, gunicorn (legacy), app_v1 gunicorn, and
+three app_v1 Celery workers: jobs, enrichment (own queue) and literature
+verification (own queue, one process)
 ```
 
 A job is a directory, not a database row: `$ISOTAR_JOB_DIR/<job_id>/` holds
@@ -38,8 +40,10 @@ run independently — if one fails the other's results are kept, and the failure
 is recorded in `job.json` under `tool_errors`. A job is only marked `failed`
 when *every* group failed.
 
-Nothing is parsed until the first `/result` call, which builds and caches
-`output/result.db` (plus a flat `predictions.csv`) from the raw tool output.
+The worker parses the raw tool output as the job's last step (`indexing`)
+and caches `output/result.db` (plus a flat `predictions.csv`) before marking
+the job succeeded; `/result` builds it only as a fallback, for older jobs or a
+failed index (see [Warming up result indexes](#warming-up-result-indexes)).
 The WT and each shifted/modified variant of a miRNA are separate records in
 `mirna.fa`, every tool runs once per record, and `result.db` keeps their hits
 apart: `/result` shows the WT records by default and can show any record or
@@ -137,7 +141,7 @@ Check what a running container reports:
 
 ```bash
 curl -s http://localhost:8080/api/v1/version
-# {"name":"isotar-v2-backend","version":"0.2.27"}
+# {"name":"isotar-v2-backend","version":"0.3.42"}
 ```
 
 ## Docker Build
@@ -856,6 +860,10 @@ verification write into its directory. All `GET` routes work as for any job.
 | `ISOTAR_MAX_CORES_PER_JOB` | `8` | Per-job core ceiling. The API rejects `cores` values above this with HTTP 400. |
 | `ISOTAR_DEFAULT_CORES` | `8` | Default `cores` value when a job submission omits it. |
 | `ISOTAR_MAX_CONCURRENT_JOBS` | `4` | Celery `--concurrency` for the `app_v1_worker` — caps the number of jobs running in parallel. |
+| `ISOTAR_ENRICHMENT_QUEUE` | `enrichment` | Celery queue of the enrichment worker (must match `app_supervisord.conf`) |
+| `ISOTAR_ENRICHMENT_CONCURRENCY` | `2` | Enrichment runs processed at once (read by `app_supervisord.conf`) |
+| `ISOTAR_ENRICHMENT_TIMEOUT` | `900` | Seconds an enrichment run may take before it is marked failed |
+| `ISOTAR_ENRICHMENT_STALE_SECONDS` | `3600` | A queued/running enrichment not updated for this long reads as failed (its worker likely restarted) |
 | `ISOTAR_MAX_NETWORK_MIRNAS` | `20` | Max miRNAs in a single `mir-network` job |
 | `ISOTAR_MAX_VALIDATE_TARGETS` | `5000` | Max targets per `POST /targets/validate` call |
 | `ISOTAR_NETWORK_RESTRICT_TO_PAIRS` | `false` | Deployment default for a network job's `restrict_to_pairs` |
@@ -989,6 +997,13 @@ isoTar-v2/
 │   ├── lncrna_results.py       # Same, for lncRNA-pool results
 │   ├── network_results.py      # Tripartite network graph builder
 │   ├── target_resolver.py      # Gene symbol / accession → RefSeq resolution
+│   ├── result_indexes.py       # Build result DBs at job end; CLI to rebuild stale ones
+│   ├── sequence_ids.py         # WT vs variant identity of a job's miRNA records
+│   ├── runtime_estimate.py     # POST /jobs/estimate
+│   ├── enrichment_status.py    # State of a job's background enrichment run
+│   ├── demo_jobs.py            # Demo-job registry and its CLI (mark / unmark / list)
+│   ├── variant_check.py        # Warning: requested variant never ran (older jobs)
+│   ├── targetscan_check.py     # Warning: non-human TargetScan ran on human data (older jobs)
 │   ├── lncrna_reference.py     # lncRNA ID validation and normalisation
 │   ├── parse_result.py         # Tool output parsers
 │   ├── logger.py               # Date-rotating file logger
@@ -1019,7 +1034,11 @@ isoTar-v2/
 │   ├── refresh_gene_mapping.py # Replace gene_mapping in reference_mapping.db
 │   ├── clean_enst_refseq.py    # Drop enst_refseq rows pointing at another organism
 │   └── build_targetscan_transcripts.py  # TargetScan transcript -> gene (twinless fallback)
-├── scripts/                    # release.sh, reference builders, helpers
+├── scripts/                    # release.sh, reference builders, submit_demo_jobs.sh, helpers
+├── osc/                        # Slurm/Apptainer batch kit for OSC (see osc/README.md)
+├── docker-compose.yml          # Backend + frontend, pinned image pair (see INSTALL.md)
+├── INSTALL.md                  # Self-hosting guide
+├── VERSION / CHANGELOG.md      # Release version and history
 ├── Dockerfile                  # Production image (builds on base)
 ├── isotar-base.Dockerfile      # Base image (Ubuntu 16.04 + Python 3.6 / 3.11)
 ├── .env.template               # Every env var the server reads (copy to .env, pass with --env-file)

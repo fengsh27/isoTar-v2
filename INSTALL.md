@@ -89,7 +89,7 @@ docker run -d --name isotar \
   -p 8080:8080 \
   -e ISOTAR_DEFAULT_CORES=16 -e ISOTAR_MAX_CORES_PER_JOB=16 -e ISOTAR_MAX_CONCURRENT_JOBS=2 \
   -v "$PWD/isotar-data":/opt/out \
-  frankfeng78/isotar-v2:0.3.35
+  frankfeng78/isotar-v2:0.3.42
 ```
 
 A complete run from the shell:
@@ -166,6 +166,21 @@ and model verdicts are cached under the data directory so repeated
 verifications cost nothing.
 
 `.env.template` lists every other variable the server reads, with its default.
+
+## Demo jobs (optional)
+
+A fresh installation has no demo jobs, so the home page shows no "View demo
+results" menu. To offer them, submit the ready-made set from inside the
+backend container, let the jobs finish, then register them:
+
+```bash
+docker compose exec -e ISOTAR_CONTAINER=isotar-v2-backend backend bash /opt/scripts/submit_demo_jobs.sh
+docker compose exec -w / backend python3.6 -m app_v1.demo_jobs mark <job_id>   # one per workflow
+```
+
+The script prints the follow-up commands (enrichment, verification, marking).
+`python3.6 -m app_v1.demo_jobs unmark <workflow>` removes one again. Details
+are in the [Demo jobs section of the README](README.md#demo-jobs).
 
 ## Upgrading
 
