@@ -3,7 +3,11 @@
 # then print what to do once they finish: run enrichment and verification once,
 # and register them with `python3.6 -m app_v1.demo_jobs mark`.
 #
-#   scripts/submit_demo_jobs.sh [API_BASE]        # default http://localhost:8080
+#   scripts/submit_demo_jobs.sh [API_BASE] [WORKFLOW...]
+#
+# API_BASE defaults to http://localhost:8080. Name one or more workflows
+# (mir-target, mir-lncrna, mir-network) to submit only those, e.g. to replace
+# a single demo; the default is all three.
 #
 # Runs from the host (needs curl and python3) or inside the backend container,
 # where the image ships it as /opt/scripts/submit_demo_jobs.sh and the default
@@ -33,6 +37,10 @@
 #                (The first choice -- MALAT1 ENST00000534336, NEAT1
 #                ENST00000499732 -- bridged only MCL1: those transcripts get at
 #                most one tool.)
+#                The pairs carry the frontend's "Load example pairs" correlations
+#                (lib/pairs.ts, HG38_EXAMPLE_PAIRS) -- ILLUSTRATIVE numbers, two
+#                left blank to show the default -- so the demo shows the same
+#                scores as a visitor running the example. Keep the two in step.
 # Both miRNAs have several precursors with the same mature sequence, so the
 # variant builder needs an explicit one; the canonical -1 locus is pinned.
 # A modification whose base does not match the catalog is rejected at
@@ -41,6 +49,9 @@ set -euo pipefail
 
 API="${1:-http://localhost:8080}"
 API="${API%/}"
+shift || true
+WANT="${*:-mir-target mir-lncrna mir-network}"
+wants() { case " $WANT " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 CONTAINER="${ISOTAR_CONTAINER:-isotar}"
 # Inside the image the API at localhost is the container's own, so the printed
 # curl commands must run there too.
@@ -83,38 +94,53 @@ NETWORK_BODY='{
   "variants": {"hsa-miR-101-3p": [{"modifications": ["6:U|A"]}]},
   "restrict_to_pairs": true,
   "pairs": [
-    {"gene": "STMN1", "lncrna": "ENST00000610851"},
-    {"gene": "PTGS2", "lncrna": "ENST00000650366"},
-    {"gene": "ATG4D", "lncrna": "ENST00000597346"},
-    {"gene": "FOS",   "lncrna": "ENST00000656268"},
-    {"gene": "MYCN",  "lncrna": "ENST00000546682"},
-    {"gene": "EZH2",  "lncrna": "ENST00000650366"},
-    {"gene": "MCL1",  "lncrna": "ENST00000610851"},
-    {"gene": "RAC1",  "lncrna": "ENST00000501122"},
+    {"gene": "STMN1", "lncrna": "ENST00000610851",
+     "corr": {"mirna_gene": 0.72, "mirna_lncrna": 0.64, "gene_lncrna": 0.58}},
+    {"gene": "PTGS2", "lncrna": "ENST00000650366",
+     "corr": {"mirna_gene": 0.61, "gene_lncrna": 0.47}},
+    {"gene": "ATG4D", "lncrna": "ENST00000597346",
+     "corr": {"mirna_gene": 0.55, "mirna_lncrna": 0.49, "gene_lncrna": 0.66}},
+    {"gene": "FOS",   "lncrna": "ENST00000656268",
+     "corr": {"mirna_gene": 0.68, "mirna_lncrna": 0.52, "gene_lncrna": 0.6}},
+    {"gene": "MYCN",  "lncrna": "ENST00000546682",
+     "corr": {"mirna_gene": 0.59, "mirna_lncrna": 0.71, "gene_lncrna": 0.63}},
+    {"gene": "EZH2",  "lncrna": "ENST00000650366",
+     "corr": {"mirna_gene": 0.77, "mirna_lncrna": 0.45, "gene_lncrna": 0.69}},
+    {"gene": "MCL1",  "lncrna": "ENST00000610851",
+     "corr": {"mirna_gene": 0.66, "mirna_lncrna": 0.64, "gene_lncrna": 0.74}},
+    {"gene": "RAC1",  "lncrna": "ENST00000501122",
+     "corr": {"mirna_lncrna": 0.57, "gene_lncrna": 0.51}},
     {"gene": "GAPDH", "lncrna": "ENST00000610851"}
   ]
 }'
 
-echo "submitting demo jobs to $API"
-submit "mir-target " "$TARGET_BODY" target_id
-submit "mir-lncrna " "$LNCRNA_BODY" lncrna_id
-submit "mir-network" "$NETWORK_BODY" network_id
+echo "submitting demo jobs ($WANT) to $API"
+ids=()
+if wants mir-target;  then submit "mir-target " "$TARGET_BODY" target_id;   ids+=("$target_id"); fi
+if wants mir-lncrna;  then submit "mir-lncrna " "$LNCRNA_BODY" lncrna_id;   ids+=("$lncrna_id"); fi
+if wants mir-network; then submit "mir-network" "$NETWORK_BODY" network_id; ids+=("$network_id"); fi
 
-cat <<NEXT_STEPS_END
+echo
+echo "Watch them finish:"
+for id in "${ids[@]}"; do
+    echo "  ${IN}curl -s $API/api/v1/jobs/$id | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"status\"])'"
+done
 
-Watch them finish:
-  ${IN}curl -s $API/api/v1/jobs/$target_id | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])'
-  (same for $lncrna_id and $network_id)
+echo
+echo "When they have succeeded, compute what the demos should show, once:"
+if wants mir-target; then
+    echo "  ${IN}curl -sS -X POST -H 'Content-Type: application/json' -d '{\"organism\": \"Human\"}' \\"
+    echo "       $API/api/v1/jobs/$target_id/enrichment"
+fi
+if wants mir-network; then
+    echo "  ${IN}curl -sS -X POST -H 'Content-Type: application/json' -d '{\"tissue\": \"breast\", \"llm_review\": true}' \\"
+    echo "       $API/api/v1/jobs/$network_id/verification"
+fi
+wants mir-lncrna && ! wants mir-target && ! wants mir-network && echo "  (nothing: a miR-LncRNA job has no enrichment or verification)"
 
-When all three are succeeded, compute what the demos should show, once:
-  ${IN}curl -sS -X POST -H 'Content-Type: application/json' -d '{"organism": "Human"}' \\
-       $API/api/v1/jobs/$target_id/enrichment
-  ${IN}curl -sS -X POST -H 'Content-Type: application/json' -d '{"tissue": "breast", "llm_review": true}' \\
-       $API/api/v1/jobs/$network_id/verification
-
-Then register them, one job per call:
-  docker exec -w / $CONTAINER python3.6 -m app_v1.demo_jobs mark $target_id
-  docker exec -w / $CONTAINER python3.6 -m app_v1.demo_jobs mark $lncrna_id
-  docker exec -w / $CONTAINER python3.6 -m app_v1.demo_jobs mark $network_id
-  docker exec -w / $CONTAINER python3.6 -m app_v1.demo_jobs list
-NEXT_STEPS_END
+echo
+echo "Then register them, one job per call (marking replaces that workflow's previous demo):"
+for id in "${ids[@]}"; do
+    echo "  docker exec -w / $CONTAINER python3.6 -m app_v1.demo_jobs mark $id"
+done
+echo "  docker exec -w / $CONTAINER python3.6 -m app_v1.demo_jobs list"

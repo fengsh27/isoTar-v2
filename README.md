@@ -226,14 +226,16 @@ on the frontend's home page), so a visitor sees a complete miR-Target,
 miR-LncRNA or miR-Network result before running anything. Submit the three jobs
 as usual (`scripts/submit_demo_jobs.sh` posts a ready-made set:
 hsa-let-7a-5p with a seed edit, hsa-miR-101-3p with 6:U|A, and a miR-101-3p
-ceRNA network pairing documented miR-101 targets with well-known lncRNAs, plus
-GAPDH as a negative control, and prints the follow-up commands), let them
+ceRNA network pairing documented miR-101 targets with well-known lncRNAs, with
+the frontend's illustrative example correlations, plus GAPDH as a negative
+control, and prints the follow-up commands), let them
 finish, run enrichment (and, for the network job, literature verification with
 model reading) on them once, then register them from inside the container.
 
-The script runs from a checkout (`scripts/submit_demo_jobs.sh [API_BASE]`,
-default `http://localhost:8080`; needs curl and python3) or from the image
-alone, which ships it as `/opt/scripts/submit_demo_jobs.sh`. Set
+The script runs from a checkout (`scripts/submit_demo_jobs.sh [API_BASE]
+[WORKFLOW...]`, API_BASE defaulting to `http://localhost:8080`; name one or
+more workflows to submit only those, e.g. to replace one demo; needs curl and
+python3) or from the image alone, which ships it as `/opt/scripts/submit_demo_jobs.sh`. Set
 `ISOTAR_CONTAINER` to your container's name so the commands it prints can be
 pasted as they are:
 
